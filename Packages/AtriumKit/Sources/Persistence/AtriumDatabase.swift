@@ -48,11 +48,16 @@ public enum AtriumDatabase {
     ///
     /// They never log statements: SQL with its values bound would put personal content in the logs
     /// (CLAUDE.md rule 6).
+    ///
+    /// Each call draws new random digits for edit times, which the connections share. So call it once each time a
+    /// database opens.
     public static func configuration(keys: SealingKeys) -> Configuration {
+        let random = UInt64.random(in: .min ... .max)
         var configuration = Configuration()
         configuration.prepareDatabase { db in
             SealingFunctions.install(in: db, keys: keys)
             WriteOrigin.install(in: db)
+            ChangeLog.install(in: db, random: random)
         }
         return configuration
     }
@@ -94,6 +99,34 @@ public enum AtriumDatabase {
                         "id" TEXT NOT NULL,
                         PRIMARY KEY ("tableName", "id")
                     ) STRICT, WITHOUT ROWID
+                    """
+            )
+        }
+        // The last edit of each field (`ChangeLog`). The index holds only what the sync service doesn't have, so finding
+        // what to send never reads the whole table.
+        migrator.registerMigration("Persistence: create versions") { db in
+            try db.execute(
+                sql: """
+                    CREATE TABLE "versions" (
+                        "tableName" TEXT NOT NULL,
+                        "id" TEXT NOT NULL,
+                        "columnName" TEXT NOT NULL,
+                        "time" TEXT NOT NULL,
+                        "base" TEXT NOT NULL,
+                        "state" INTEGER NOT NULL,
+                        PRIMARY KEY ("tableName", "id", "columnName")
+                    ) STRICT, WITHOUT ROWID;
+                    CREATE INDEX "versions_unsent" ON "versions"("tableName", "id") WHERE "state" <> 0;
+                    """
+            )
+        }
+        // When each row was erased, the edits its author had seen, and whether the sync service has the erase.
+        migrator.registerMigration("Persistence: record erases in erasedRows") { db in
+            try db.execute(
+                sql: """
+                    ALTER TABLE "erasedRows" ADD COLUMN "time" TEXT NOT NULL DEFAULT '';
+                    ALTER TABLE "erasedRows" ADD COLUMN "seen" TEXT NOT NULL DEFAULT '{}';
+                    ALTER TABLE "erasedRows" ADD COLUMN "state" INTEGER NOT NULL DEFAULT 0;
                     """
             )
         }

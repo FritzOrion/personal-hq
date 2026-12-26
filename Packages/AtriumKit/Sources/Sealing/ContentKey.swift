@@ -15,6 +15,8 @@ public struct ContentKey: Sendable {
     public let id: KeyID
     /// The AES-256-GCM key for sealed values.
     let valueKey: SymmetricKey
+    /// The HMAC-SHA256 key for signatures.
+    let signingKey: SymmetricKey
     /// The 256 random bits themselves.
     private let key: SymmetricKey
 
@@ -37,6 +39,7 @@ public struct ContentKey: Sendable {
         let idBytes = Self.derive(from: key, info: "HQ key ID v1", byteCount: KeyID.byteCount)
         id = KeyID(bytes: idBytes.withUnsafeBytes { Array($0) })
         valueKey = Self.derive(from: key, info: "HQ sealed values v1", byteCount: 32)
+        signingKey = Self.derive(from: key, info: "Atrium sync signature v1", byteCount: 32)
     }
 
     /// The key's 32 bytes. Only AtriumKit reads them: to keep the key in iCloud Keychain, and to lock a copy with

@@ -32,8 +32,8 @@ struct MirrorSchemaTests {
     }
 
     @Test(
-        "Without its lists of waiting rows and erased rows, Atrium won't start",
-        arguments: ["unopenedRows", "erasedRows"]
+        "Without its lists of waiting rows and erased rows, and its change log, Atrium won't start",
+        arguments: ["unopenedRows", "erasedRows", "versions"]
     )
     func missingList(list: String) throws {
         let database = try DatabaseQueue(configuration: AtriumDatabase.configuration(keys: SealingKeys()))

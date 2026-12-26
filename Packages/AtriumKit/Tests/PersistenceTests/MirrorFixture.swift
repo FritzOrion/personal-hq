@@ -172,38 +172,43 @@ struct MirrorFixture {
         try database.write { try Self.mirror.erase(items, in: $0) }
     }
 
-    /// Writes as the sync engine will when it saves changes from other devices.
+    /// Writes as the sync engine will when it saves changes from other devices. It leaves out what the engine will add
+    /// to the change log.
     func fromSync(_ sql: String, _ arguments: StatementArguments = StatementArguments()) throws {
         try database.write { db in
             try WriteOrigin.$isSyncing.withValue(true) { try db.execute(sql: sql, arguments: arguments) }
         }
     }
 
-    /// Erases a row of a sealed table as the sync engine will when it hears that another device erased it. This
-    /// device may never have had the row, so it's listed as erased either way.
-    func eraseFromSync(_ table: String, _ id: UUID) throws {
+    /// Erases a row of a sealed table as the sync engine will when it hears that another device erased it at `date`.
+    /// This device may never have had the row, so it's listed as erased either way.
+    func eraseFromSync(_ table: String, _ id: UUID, at date: Date = Date()) throws {
         try fromSync(
             """
-            DELETE FROM \(table.quoted) WHERE "id" = ?;
-            INSERT INTO "erasedRows" ("tableName", "id") VALUES (?, ?) ON CONFLICT DO NOTHING;
+            DELETE FROM \(table.quoted) WHERE "id" = :id;
+            INSERT INTO "erasedRows" ("tableName", "id", "time") VALUES (:table, :id, :time)
+            ON CONFLICT DO UPDATE SET "time" = excluded."time";
             """,
-            [id.lowercased, table, id.lowercased]
+            ["table": table, "id": id.lowercased, "time": Self.otherDevicesTime(at: date)]
         )
     }
 
     /// Saves a row of a sealed table as the sync engine will when it comes from another device: it inserts a new
-    /// row, and updates an existing one with the values given.
+    /// row, and updates an existing one with the values given. The change log gets their edit times, as sent.
     ///
     /// - Parameters:
     ///   - table: The sealed table, such as `sealedTasks`.
     ///   - sealing: Values to seal first, as another device with the same key would.
     ///   - asIs: Values to save as they are, such as references and damaged values.
+    ///   - date: When the other device edited them.
     func fromSync(
         _ table: String,
         _ id: UUID,
         sealing values: [String: PlainValue] = [:],
-        asIs otherValues: [String: (any DatabaseValueConvertible)?] = [:]
+        asIs otherValues: [String: (any DatabaseValueConvertible)?] = [:],
+        at date: Date = Date()
     ) throws {
+        let time = try Self.otherDevicesTime(at: date)
         var row = otherValues
         for (column, value) in values {
             row[column] = try sealed(value, table, column, id)
@@ -214,9 +219,28 @@ struct MirrorFixture {
             """
             INSERT INTO \(table.quoted) ("id", \(columns.map(\.quoted).joined(separator: ", ")))
             VALUES (?, \(columns.map { _ in "?" }.joined(separator: ", ")))
-            ON CONFLICT ("id") DO UPDATE SET \(assignments.joined(separator: ", "))
+            ON CONFLICT ("id") DO UPDATE SET \(assignments.joined(separator: ", "));
+            INSERT INTO "versions" ("tableName", "id", "columnName", "time", "base", "state")
+            VALUES \(columns.map { _ in "(?, ?, ?, ?, '', 0)" }.joined(separator: ", "))
+            ON CONFLICT DO UPDATE SET "time" = excluded."time", "base" = '', "state" = 0;
             """,
             StatementArguments([id.lowercased] + columns.map { row[$0] ?? nil })
+                + StatementArguments(columns.flatMap { [table, id.lowercased, $0, time] })
+        )
+    }
+
+    /// The time of an edit that another device made when its clock read `date`.
+    static func otherDevicesTime(at date: Date) throws -> String {
+        try #require(EditTime(now: date, random: 0xFFFF_FFFF_FFFF_FFFF, replacing: nil)).text
+    }
+
+    /// Marks everything the owner did as sent, as the sync engine will once the service has it.
+    func markSent() throws {
+        try fromSync(
+            """
+            UPDATE "versions" SET "base" = '', "state" = 0;
+            UPDATE "erasedRows" SET "state" = 0;
+            """
         )
     }
 

@@ -1,13 +1,13 @@
 # Atrium's encryption format
 
-How Atrium seals each synced value on the device before it goes to the sync service ([ADR 0017](../decisions/0017-encrypting-synced-data.md)), and how the recovery code locks a copy of its keys ([ADR 0018](../decisions/0018-encryption-keys-and-recovery-code.md)).
+How Atrium seals each synced value on the device before it goes to the sync service ([ADR 0017](../decisions/0017-encrypting-synced-data.md)), how it dates and signs each edit ([ADR 0024](../decisions/0024-sync-through-cloudflare-d1.md)), and how the recovery code locks a copy of its keys ([ADR 0018](../decisions/0018-encryption-keys-and-recovery-code.md)).
 
 The format is public on purpose. Its security rests on the key alone, so anyone with the key and this page could read their data without Atrium.
 
-- **Versions:** `hq1` for sealed values, and `hqr1` for the locked copy of the keys
+- **Versions:** `hq1` for sealed values, `as1` for signatures, and `hqr1` for the locked copy of the keys. Edit times have no version.
 - **Code:** `Packages/AtriumKit/Sources/Sealing`
 - **Checked by:** `SealingTests`, against the [test vectors](#test-vectors). An independent implementation written from this page produced them: [`scripts/sealing-reference.py`](../../scripts/sealing-reference.py), in Python with pyca/cryptography.
-- **Frozen:** data already sealed and codes on paper depend on this page. A change needs a new version, such as `hq2`.
+- **Frozen:** data already sealed, edits already dated and signed, and codes on paper depend on this page. A change needs a new version, such as `hq2` or `as2`.
 
 ## Keys
 - **The content key** is 32 random bytes from the system's secure random generator.
@@ -17,7 +17,8 @@ The format is public on purpose. Its security rests on the key alone, so anyone 
 - **The value key** is 32 bytes of HKDF-SHA256 of the content key, with the info `HQ sealed values v1`.
   - Values are sealed with this key, never with the content key itself.
   - That way, other uses of the content key added later get keys of their own.
-- Both use no salt (zero length). [RFC 5869](https://www.rfc-editor.org/rfc/rfc5869) treats that as 32 zero bytes, and the content key is already random.
+- **The signing key** is 32 bytes of HKDF-SHA256 of the content key, with the info `Atrium sync signature v1`. It makes and checks [signatures](#signatures).
+- All three use no salt (zero length). [RFC 5869](https://www.rfc-editor.org/rfc/rfc5869) treats that as 32 zero bytes, and the content key is already random.
 
 ## Plaintext
 A value keeps its SQLite storage class. Its first byte, the tag, says which class it is:
@@ -127,15 +128,74 @@ hqr1.<key IDs>.<base64 of the nonce, the ciphertext and the tag>
 - **A reader rejects** a copy that doesn't open, and a copy whose keys don't have the IDs it lists, in order.
 - **One code locks one copy.** A new code locks a new copy, which replaces the old one on the sync service and on every device, so the old code no longer opens it.
 
+## Edit times
+Every edit and every erase has a time, and the latest edit to a field wins. A time is this text:
+
+```
+<milliseconds>-<counter>-<random digits>
+```
+
+- **The milliseconds** are 13 digits: the milliseconds since the start of 1970 in UTC, with zeros in front if needed.
+- **The counter** is 6 digits, with zeros in front.
+- **The random digits** are 16 lowercase hex digits. A device draws them with the system's secure random generator each time it opens its database, and uses the same ones until it closes it. So two devices never write the same time, even after one was restored from the other's backup.
+- **Times sort as text.** Every part has a fixed width, and in ASCII the digits come before the letters. So comparing two times byte by byte compares their milliseconds, then their counters, then their random digits.
+- **A reader accepts only this exact text,** 37 characters long.
+
+### Making a time
+A new time depends only on the device's clock, its random digits, and the time of what the change replaces, if anything:
+- An edit replaces the field's last edit, or the erase it undoes.
+- An erase replaces the latest of the edits it lists.
+
+The steps:
+1. **Read the clock** in whole milliseconds since 1970. A clock before 1970 counts as 0, and one past 13 digits as 9999999999999.
+2. **If nothing is replaced, or the clock is past the milliseconds of what is,** use the clock's milliseconds and the counter `000000`.
+3. **Otherwise,** use the milliseconds of what is replaced, and its counter plus one. After `999999` comes the next millisecond, with the counter `000000`.
+4. **Nothing comes after `9999999999999-999999`.** A change that replaces a time with those parts can't have one, so the app refuses it.
+
+So a change is always later than what it replaces, even if the clock was set back or another device's clock is ahead. A clock that was wrong and is put right affects only the fields that were edited meanwhile.
+
+## Signatures
+Each edit and erase is signed with a key that only the owner's devices have. A signature is this text:
+
+```
+as1.<key ID>.<base64 of the code>
+```
+
+- **The code** is 32 bytes: HMAC-SHA256 with the signing key.
+- **It covers these six parts,** in UTF-8, joined by single zero bytes (`0x00`):
+  1. the key ID of the content key that the signing key comes from
+  2. the table: the sealed table's name
+  3. the row ID: the row's UUID, in lowercase with hyphens
+  4. the column: the column's name, or nothing for an erase
+  5. the edit time
+  6. the value: the letter `v` and then the value, or only the letter `n` for NULL
+- **An edit's value** is exactly what the sync service gets: a sealed value, another item's ID, or NULL.
+- **An erase's value** is the exact text that lists what its author had seen, which the service calls `seen`. It's a JSON object from each column to its edit time, or to `""` for a value the device couldn't show.
+- **No two changes give the same bytes.** The first five parts can't contain the zero byte, so the value begins after the fifth one, whatever it holds. No column's name is empty, so an edit never looks like an erase.
+- **Base64** is written as for sealed values, and a reader accepts only the exact text a writer makes.
+
+### Checking a signature
+1. **Read the text.** If its first part names another version, such as `as2`, a newer Atrium made it.
+2. **Find the key** with the signature's key ID.
+3. **Make the code again** with that key, and compare the two in constant time. If more than one key has that ID, try each.
+
+There are three answers:
+- **Signed by the owner:** one of the keys gives the same code.
+- **Can't tell yet:** no key on the device has that ID, or a newer Atrium made the signature. The key or an update may still arrive, so the change waits.
+- **Not signed by the owner:** anything else, including text that isn't a signature.
+
 ## What this protects, and what it doesn't
 - **Protected:** what every sealed value contains.
   - Nobody without the key can read it or change it unnoticed.
   - A value copied into another field, item or table doesn't open.
+- **Protected:** what the signatures cover. Nobody without the key can make an edit or an erase, or change one unnoticed: its value, its time, or the field or item it belongs to.
 - **Protected:** the locked copy of the keys. The recovery code holds 130 random bits, so nobody can guess it, even with the locked copy in hand.
 - **Visible:** metadata ([ADR 0024, "What the service can and can't do"](../decisions/0024-sync-through-cloudflare-d1.md#decision)). That includes each value's rough size, and so whether a number field is empty. The locked copy shows the IDs of the keys inside, which reveal nothing about the keys.
 - **Not prevented:**
-  - Someone who can write to the sync service's database could put back an older value of the same field, which still opens. They can't make new values or move values between fields.
-  - They could also delete or replace the locked copy, so the owner's code no longer opens it. They still can't read the keys, and Atrium shows it when the owner next checks the code.
+  - Someone who can write to the sync service's database could put back an older value of the same field, with the time and signature it had. It still opens, and its signature is still good. A device that has a later edit can tell. A new device can't.
+  - They could also hide an edit or an erase, or pass it on late. A signature proves what the owner wrote, not that nothing is missing.
+  - A signature doesn't say which device made it. Anyone with the content key can make one.
+  - They could delete or replace the locked copy, so the owner's code no longer opens it. They still can't read the keys, and Atrium shows it when the owner next checks the code.
   - Whoever has a recovery code and a saved copy of what it locked can read the keys inside. A new code doesn't change the keys, so it doesn't undo that. Only a new content key would ([ADR 0018](../decisions/0018-encryption-keys-and-recovery-code.md)).
 - **Nonces:** random 12-byte nonces stay safe for about 4 billion (2³²) values per key ([NIST SP 800-38D](https://csrc.nist.gov/pubs/sp/800/38/d/final), section 8.3). Atrium seals a value each time a field is saved, so it would need over 100,000 saves a day for a century to get there. A new key starts the count again.
 
@@ -156,6 +216,36 @@ For table `sealedNotes`, column `title` and row `6f9619ff-8b86-d011-b42d-00c04fc
 | NULL | `hq1.9170e41f.oKGio6SlpqeoqaqrHXaIxBnWKKyV4FSuEifo7XzB2gSO7/UnDttz7ba8Du7CSaEUIwxv9iyPtINScLrQWHFeYzMEjmGMXOPFHsNHD/mnLua7HtmI9J5VdatWV8A=` |
 
 `SealingTests` also checks longer and padded values, and every kind of value that must be rejected.
+
+### Edit times
+With the random digits `0123456789abcdef`:
+
+| Clock, in milliseconds | Replaces | Edit time |
+|---|---|---|
+| `1798156800123` | nothing | `1798156800123-000000-0123456789abcdef` |
+| `1798156800123` | `1798156800122-000005-ffffffffffffffff` | `1798156800123-000000-0123456789abcdef` |
+| `1798156800123` | `1798156800123-000000-ffffffffffffffff` | `1798156800123-000001-0123456789abcdef` |
+| `1798156800123` | `1798160400000-000041-ffffffffffffffff` | `1798160400000-000042-0123456789abcdef` |
+| `1798156800123` | `1798160400000-999999-ffffffffffffffff` | `1798160400001-000000-0123456789abcdef` |
+| `1798156800123` | `9999999999999-999998-ffffffffffffffff` | `9999999999999-999999-0123456789abcdef` |
+| `1798156800123` | `9999999999999-999999-0000000000000000` | none |
+| `-1` | nothing | `0000000000000-000000-0123456789abcdef` |
+| `10000000000000` | nothing | `9999999999999-000000-0123456789abcdef` |
+
+The first clock reads 00:00:00.123 UTC on 25 December 2026. `SealingTests` also checks clocks with no date that fits, the order of thousands of times, and texts that must be rejected.
+
+### Signatures
+For the same table, row and content key as the sealed values, at `1798156800123-000000-0123456789abcdef`:
+
+| Column | Value | Signature |
+|---|---|---|
+| `title` | the sealed text `Hello, HQ` above | `as1.9170e41f.eiXiMUWbMITHbKLlA4WR/etoZiL2VX6CNxCTZ5jSeRs=` |
+| `title` | NULL | `as1.9170e41f.S7MHVb7dNgREqIfaxIeJPFLuyLS4/qnOrMiCd+xpBpA=` |
+| `title` | the text `"Café ☕" n'est pas {"sealed"}` | `as1.9170e41f.Vw9gVBNjzKMN3eejdZk+Vo7bpK0f8dPslDtGCBULMho=` |
+| `folderID` | the item's ID `0f8fad5b-d9cb-469f-a165-70867728950e` | `as1.9170e41f.aEuAmhknk6AHYNQeWGI28YxOI902Y3DCjyw/TF8pegE=` |
+| none, an erase | `{"title":"1798156800122-000005-ffffffffffffffff","body":""}` | `as1.9170e41f.WPcL2IHKYeqnXl1QiDGkzxqx1cFjbS2AKdqJSjXHUbk=` |
+
+`SealingTests` also checks empty text, a change to each part, keys that share an ID, and signatures that must be rejected.
 
 ### Recovery codes
 | Random values c₀ to c₂₅ | Code |

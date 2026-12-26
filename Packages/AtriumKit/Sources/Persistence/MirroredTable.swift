@@ -40,8 +40,9 @@ extension SealedMirror {
     /// - Throws: `SyncSchemaError` if a description is invalid or doesn't match the database.
     func resolve(in db: Database) throws -> [MirroredTable] {
         try checkDescriptions()
-        for list in [Self.unopenedRows, Self.erasedRows] where try !db.tableExists(list, in: "main") {
-            throw SyncSchemaError.missingTable(list)
+        for table in [Self.unopenedRows, Self.erasedRows, ChangeLog.versions]
+        where try !db.tableExists(table, in: "main") {
+            throw SyncSchemaError.missingTable(table)
         }
         try checkEverySealedTableIsDescribed(in: db)
         let mirroredTables = try tables.map { try MirroredTable(checking: $0, children: children(of: $0), in: db) }

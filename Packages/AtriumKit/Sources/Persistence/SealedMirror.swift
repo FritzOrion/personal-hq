@@ -6,8 +6,8 @@ import GRDB
 /// `AtriumDatabase.open(at:keys:migrator:mirror:)` checks every description against the database, then creates
 /// the triggers on the connection that writes:
 /// - **The owner's edits** to a plaintext table are sealed into its sealed table: a new row whole, and a
-///   changed row only in the columns that changed. The other columns keep their ciphertext, and so their edit
-///   time, so edits still merge field by field. Without the key, the edit fails rather than sync unsealed.
+///   changed row only in the columns that changed. The other columns keep their ciphertext and their edit time
+///   (`ChangeLog`), so edits still merge field by field. Without the key, the edit fails rather than sync unsealed.
 /// - **Changes from other devices** to a sealed table are opened into its plaintext table. That isn't an edit,
 ///   so nothing is sent back.
 /// - **Erasing a row** deletes both copies, and lists the row in `erasedRows`. Only an item in the trash can be
@@ -44,6 +44,9 @@ public struct SealedMirror: Sendable {
     ///
     /// Deleting a sealed row lists it here, and inserting it again takes it off, so no row is in both. The sync
     /// engine will also list rows this device never had, when it hears that they were erased (ADR 0024).
+    ///
+    /// Each row holds the erase's edit time (`time`), the edits its author had seen (`seen`, a JSON object from column to
+    /// edit time) and whether the sync service has it (`state`, a `ChangeLog.State`).
     static let erasedRows = "erasedRows"
 
     /// Checks every description against the database, then creates the triggers and the views.

@@ -86,7 +86,7 @@ Each day, a job removes what was kept for items erased over 30 days ago.
 |---|---|
 | Table and column | ASCII letters, digits and underscores, not starting with a digit, up to 64 |
 | ID | A UUID in lowercase, with hyphens |
-| Edit time | 13 digits (milliseconds), `-`, 6 digits (a counter), `-`, 16 lowercase hex digits (the device's random ID) |
+| Edit time | 13 digits (milliseconds), `-`, 6 digits (a counter), `-`, 16 lowercase hex digits (random, and new each time Atrium opens its database) |
 | Value | `null`, an item's ID, or sealed text: `hq` or `hqr`, a version number, `.`, then ASCII with no spaces |
 | Signature | 1 to 200 ASCII characters with no spaces |
 | `seen` | JSON with no spaces outside its strings and no column twice |

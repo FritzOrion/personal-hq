@@ -211,13 +211,20 @@ struct KeyringTests {
         }
     }
 
+    /// Two keys with one ID. The reference implementation (scripts/sealing-reference.py) found them after trying
+    /// 92,048 keys.
+    static func keysSharingAnID() throws -> (ContentKey, ContentKey) {
+        (
+            try ContentKey(
+                rawRepresentation: hexBytes("9c7da3e23f74279a142887b1692650ff080c81fca207a16b54eeff74bb175ef6")),
+            try ContentKey(
+                rawRepresentation: hexBytes("135c8a15434c0bb885e298c749200662d7137342932a9172ea05248a29c6caaa"))
+        )
+    }
+
     @Test("Two keys with the same ID each open their own values")
     func sharedKeyID() throws {
-        // The reference implementation (scripts/sealing-reference.py) found these after trying 92,048 keys.
-        let first = try ContentKey(
-            rawRepresentation: hexBytes("9c7da3e23f74279a142887b1692650ff080c81fca207a16b54eeff74bb175ef6"))
-        let second = try ContentKey(
-            rawRepresentation: hexBytes("135c8a15434c0bb885e298c749200662d7137342932a9172ea05248a29c6caaa"))
+        let (first, second) = try Self.keysSharingAnID()
         #expect(first.id == second.id)
         #expect(first.id.rawValue == "4e998a6c")
 

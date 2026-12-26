@@ -24,7 +24,7 @@ export class Refusal extends Error {
 
 const NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
-/** Milliseconds, a counter, then the device's random ID. */
+/** Milliseconds, a counter, then random digits. */
 const TIME = /^\d{13}-\d{6}-[0-9a-f]{16}$/
 /** The name of a sealed format, such as `hq1`, then text without spaces (docs/privacy/encryption-format.md). */
 const SEALED = /^hqr?[1-9][0-9]*\.[!-~]+$/

@@ -1,9 +1,9 @@
-"""An independent implementation of Atrium's sealed-value format, its recovery code and its locked copy of the keys,
-written from docs/privacy/encryption-format.md.
+"""An independent implementation of Atrium's sealed-value format, its recovery code, its locked copy of the keys, its
+edit times and its signatures, written from docs/privacy/encryption-format.md.
 
-It produced the known answers in SealingTests (KeyringTests.swift, RecoveryCodeTests.swift and LockedKeysTests.swift
-in Packages/AtriumKit/Tests/SealingTests). It uses pyca/cryptography (OpenSSL) rather than Apple's CryptoKit, so the two
-implementations share no code.
+It produced the known answers in SealingTests (KeyringTests.swift, RecoveryCodeTests.swift, LockedKeysTests.swift,
+EditTimeTests.swift and FieldSignatureTests.swift in Packages/AtriumKit/Tests/SealingTests). It uses pyca/cryptography
+(OpenSSL) and Python's own HMAC rather than Apple's CryptoKit, so the two implementations share no code.
 
 Run it in a throwaway virtual environment; `make` doesn't need it:
 
@@ -12,6 +12,7 @@ Run it in a throwaway virtual environment; `make` doesn't need it:
 """
 import base64
 import hashlib
+import hmac
 import json
 import struct
 import sys
@@ -203,6 +204,32 @@ def unlock_keys(text: str, code: str) -> list:
     return keys
 
 
+# Edit times
+
+def edit_time(clock: int, random: str, replaced: str = None):
+    """The time of a change made at `clock` milliseconds, or None if nothing comes after `replaced`."""
+    milliseconds, counter = min(max(clock, 0), 9999999999999), 0
+    if replaced is not None:
+        replaced_milliseconds, replaced_counter = (int(part) for part in replaced.split("-")[:2])
+        if milliseconds <= replaced_milliseconds:
+            milliseconds, counter = replaced_milliseconds, replaced_counter + 1
+        if counter > 999999:
+            milliseconds, counter = milliseconds + 1, 0
+    if milliseconds > 9999999999999:
+        return None
+    return f"{milliseconds:013d}-{counter:06d}-{random}"
+
+
+# Signatures
+
+def sign(key: bytes, table: str, row: str, column: str, time: str, value) -> str:
+    """Signs a field's value, or an erase, whose column is empty and whose value lists what its author had seen."""
+    parts = [key_id(key), table, row.lower(), column, time, "n" if value is None else "v" + value]
+    signing_key = hkdf(key, b"Atrium sync signature v1", 32)
+    code = hmac.digest(signing_key, b"\x00".join(part.encode() for part in parts), hashlib.sha256)
+    return f"as1.{key_id(key)}.{base64.b64encode(code).decode()}"
+
+
 # Test vectors
 
 def colliding_keys():
@@ -286,6 +313,32 @@ def main():
         ],
     }
 
+    now = 1798156800123  # 25 December 2026, 00:00:00.123 UTC
+    random = "0123456789abcdef"
+    edit_times = [{"clock": clock, "replaces": replaced, "time": edit_time(clock, random, replaced)}
+                  for clock, replaced in [
+                      (now, None),
+                      (now, "1798156800122-000005-ffffffffffffffff"),
+                      (now, "1798156800123-000000-ffffffffffffffff"),
+                      (now, "1798160400000-000041-ffffffffffffffff"),
+                      (now, "1798160400000-999999-ffffffffffffffff"),
+                      (now, "9999999999999-999998-ffffffffffffffff"),
+                      (now, "9999999999999-999999-0000000000000000"),
+                      (-1, None),
+                      (10**13, None),
+                  ]]
+    time = edit_time(now, random)
+    table, title, row = field
+    signatures = [{"column": column, "value": value, "signature": sign(key, table, row, column, time, value)}
+                  for column, value in [
+                      (title, vectors[0]["sealed"]),
+                      (title, None),
+                      (title, ""),
+                      (title, "\"Café ☕\" n'est pas {\"sealed\"}"),
+                      ("folderID", "0f8fad5b-d9cb-469f-a165-70867728950e"),
+                      ("", '{"title":"1798156800122-000005-ffffffffffffffff","body":""}'),
+                  ]]
+
     a, b, kid, tries = colliding_keys()
     json.dump({
         "recovery": recovery,
@@ -296,6 +349,8 @@ def main():
         "paddedLengths": {n: padded_length(n) for n in
                           [0, 1, 2, 5, 63, 64, 65, 72, 73, 100, 127, 128, 129, 255, 256, 300, 1200, 5000,
                            65535, 65536, 65537, 524287, 524288]},
+        "editTimes": edit_times,
+        "signatures": {"time": time, "changes": signatures},
     }, sys.stdout, indent=2, ensure_ascii=False)
     print()
 

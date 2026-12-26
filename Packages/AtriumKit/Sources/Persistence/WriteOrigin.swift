@@ -3,7 +3,7 @@ import GRDB
 /// Where a write to a synced table comes from, as Atrium's triggers see it (ADR 0017, ADR 0024).
 ///
 /// A write is one of three things:
-/// - **The owner's own edit.** The triggers seal it into the sealed table, so it syncs.
+/// - **The owner's own edit.** The triggers seal it into the sealed table and record it (`ChangeLog`), so it syncs.
 /// - **Atrium saving a change from another device.** The triggers open it into the plaintext table. That isn't
 ///   an edit, so nothing is sent back.
 /// - **Atrium opening rows that waited** (`SealedMirror.openWaitingRows(in:)`). Not an edit either.

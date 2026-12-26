@@ -4,13 +4,13 @@
 import CryptoKit
 import Foundation
 
-/// The keys a device holds: the current one, which seals new values, and older ones, which only open
-/// values sealed before the key changed.
+/// The keys a device holds: the current one, which seals new values and signs changes, and older ones, which
+/// only open values and check signatures made before the key changed.
 public struct Keyring: Sendable {
-    /// The key that seals new values.
+    /// The key that seals new values and signs changes.
     public let current: ContentKey
-    /// Every key, by ID. Two keys share an ID only by chance, about once in 4 billion pairs, so a value is
-    /// tried with each key that has its ID.
+    /// Every key, by ID. Two keys share an ID only by chance, about once in 4 billion pairs, so a value or a
+    /// signature is tried with each key that has its ID.
     private let keysByID: [KeyID: [ContentKey]]
 
     public init(current: ContentKey, previous: [ContentKey] = []) {
@@ -60,6 +60,26 @@ public struct Keyring: Sendable {
             }
         }
         throw .authenticationFailed
+    }
+
+    /// Signs `change` with the current key. Signing the same change twice gives the same text.
+    public func sign(_ change: SignedChange) -> String {
+        let code = HMAC<SHA256>.authenticationCode(for: change.bytes(keyID: current.id), using: current.signingKey)
+        return FieldSignature(keyID: current.id, code: Data(code)).text
+    }
+
+    /// Whether the owner signed exactly this change.
+    public func check(_ signatureText: String, of change: SignedChange) -> SignatureCheck {
+        guard let signature = FieldSignature(parsing: signatureText) else {
+            return FieldSignature.isNewer(signatureText) ? .cannotTellYet : .notSignedByOwner
+        }
+        guard let keys = keysByID[signature.keyID] else { return .cannotTellYet }
+        let bytes = change.bytes(keyID: signature.keyID)
+        // CryptoKit compares the codes in constant time.
+        let isSigned = keys.contains {
+            HMAC<SHA256>.isValidAuthenticationCode(signature.code, authenticating: bytes, using: $0.signingKey)
+        }
+        return isSigned ? .signedByOwner : .notSignedByOwner
     }
 }
 #endif

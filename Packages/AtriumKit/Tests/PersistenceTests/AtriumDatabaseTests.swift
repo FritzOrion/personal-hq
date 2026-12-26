@@ -135,6 +135,73 @@ final class AtriumDatabaseTests {
         #expect(try reopened.read { try Int.fetchOne($0, sql: "PRAGMA schema_version") } == version)
     }
 
+    @Test("A database from before the change log keeps its rows, and records edits and erases of them from then on")
+    func updatesChangeLog() throws {
+        let keys = SealingKeys(Keyring(current: .generate()))
+        let (list, task, erased, waiting) = (UUID(), UUID(), UUID(), UUID())
+        // What an older Atrium left: a list with a task in it, a list that was erased and one that waits.
+        do {
+            let old = try DatabaseQueue(
+                path: file.path(percentEncoded: false), configuration: AtriumDatabase.configuration(keys: keys))
+            try AtriumDatabase.persistenceMigrator.migrate(old, upTo: "Persistence: create erasedRows")
+            try MirrorFixture.migrator.migrate(old)
+            try old.write { db in
+                try db.execute(sql: #"INSERT INTO "lists" ("id") VALUES (?)"#, arguments: [list.lowercased])
+                try db.execute(sql: #"INSERT INTO "sealedLists" ("id") VALUES (?)"#, arguments: [list.lowercased])
+                for table in ["tasks", "sealedTasks"] {
+                    try db.execute(
+                        sql: #"INSERT INTO \#(table.quoted) ("id", "listID") VALUES (?, ?)"#,
+                        arguments: [task.lowercased, list.lowercased])
+                }
+                for (table, id) in [("erasedRows", erased), ("unopenedRows", waiting)] {
+                    try db.execute(
+                        sql: #"INSERT INTO \#(table.quoted) VALUES ('sealedLists', ?)"#, arguments: [id.lowercased])
+                }
+            }
+        }
+
+        let database = try openLive(keys: keys, migrator: MirrorFixture.migrator, mirror: MirrorFixture.mirror)
+
+        func erases() throws -> [Row] {
+            try database.read { try Row.fetchAll($0, sql: #"SELECT * FROM "erasedRows""#) }
+        }
+        let before: Row = ["tableName": "sealedLists", "id": erased.lowercased, "time": "", "seen": "{}", "state": 0]
+        #expect(try erases() == [before])
+        #expect(try database.read { try Row.fetchAll($0, sql: #"SELECT * FROM "unopenedRows""#) }.count == 1)
+
+        try database.write { db in
+            try db.execute(sql: #"UPDATE "lists" SET "title" = 'Groceries'"#)
+        }
+        let edits = try database.read { try Row.fetchAll($0, sql: #"SELECT * FROM "versions""#) }
+        #expect(edits.map { $0["columnName"] as String } == ["title"])
+        #expect(edits.map { $0["base"] as String } == [""])
+
+        try database.write { db in
+            try MirrorFixture.mirror.moveToTrash([SyncedItem("lists", list)], in: db)
+            try MirrorFixture.mirror.erase([SyncedItem("lists", list)], in: db)
+        }
+        #expect(try Set(erases().map { $0["id"] as String }) == Set([erased, list, task].map(\.lowercased)))
+    }
+
+    @Test("Each time the database opens, its connections share new random digits for their edit times")
+    func randomDigits() async throws {
+        var digits: [Set<Substring>] = []
+        for _ in 0..<2 {
+            let database = try openLive()
+            let sql = "SELECT atrium_edit_time('')"
+            let written = try await database.write { try String.fetchOne($0, sql: sql) }
+            // Reads run at the same time, so they use several of the pool's connections.
+            let times = try await withThrowingTaskGroup(of: String?.self) { group in
+                for _ in 0..<8 { group.addTask { try await database.read { try String.fetchOne($0, sql: sql) } } }
+                return try await group.reduce(into: [written]) { $0.append($1) }
+            }
+            #expect(times.count == 9)
+            digits.append(Set(try times.map { try #require($0).suffix(16) }))
+        }
+        #expect(digits.map(\.count) == [1, 1])
+        #expect(digits[0] != digits[1])
+    }
+
     @Test("Every connection can seal and open, and sees a key that arrives later")
     func everyConnection() async throws {
         let keys = SealingKeys()
