@@ -18,6 +18,11 @@ public struct Keyring: Sendable {
         keysByID = Dictionary(grouping: [current] + previous, by: \.id)
     }
 
+    /// The keys with this ID. There's more than one only by chance.
+    package func keys(withID id: KeyID) -> [ContentKey] {
+        keysByID[id] ?? []
+    }
+
     /// Seals `value` for the field at `address` with the current key.
     ///
     /// Sealing the same value twice gives different text, because each seal uses a new random nonce.

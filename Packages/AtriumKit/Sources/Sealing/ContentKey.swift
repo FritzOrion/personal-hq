@@ -48,9 +48,17 @@ public struct ContentKey: Sendable {
         key.withUnsafeBytes { Data($0) }
     }
 
-    /// HKDF-SHA256 with no salt. The key is already uniformly random, so it needs none (RFC 5869, 3.1).
-    private static func derive(from key: SymmetricKey, info: String, byteCount: Int) -> SymmetricKey {
-        HKDF<SHA256>.deriveKey(inputKeyMaterial: key, info: Data(info.utf8), outputByteCount: byteCount)
+    /// The AES-256-GCM key for the body of the one backup whose header holds `salt` (`BackupHeader`).
+    func backupKey(salt: Data) -> SymmetricKey {
+        Self.derive(from: key, info: "Atrium backup v1", salt: salt, byteCount: 32)
+    }
+
+    /// HKDF-SHA256. The key is already uniformly random, so it needs no salt (RFC 5869, 3.1), except to give each of
+    /// several uses a key of its own.
+    private static func derive(
+        from key: SymmetricKey, info: String, salt: Data = Data(), byteCount: Int
+    ) -> SymmetricKey {
+        HKDF<SHA256>.deriveKey(inputKeyMaterial: key, salt: salt, info: Data(info.utf8), outputByteCount: byteCount)
     }
 }
 

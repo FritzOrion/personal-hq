@@ -262,6 +262,24 @@ struct KeyManagerTests {
         #expect(try setup.fixture.values("lists", list)?["title"] == .text("Groceries"))
     }
 
+    @Test("A locked copy from a backup file brings its keys back, and leaves the one in the database alone")
+    func recoverFromElsewhere() async throws {
+        let setup = try Setup()
+        let another = KeyBackup(try LockedKeys.lock([.generate()], with: .generate()), madeAt: Self.monday)
+        try await setup.fixture.database.write { try another.save(in: $0) }
+        let (key, code) = (ContentKey.generate(), RecoveryCode.generate())
+        let backup = KeyBackup(try LockedKeys.lock([key], with: code), madeAt: Self.tuesday)
+        await #expect(throws: KeyManagerError.lockedKeys(.wrongCode)) {
+            try await setup.manager.recover(with: .generate(), from: backup)
+        }
+        #expect(setup.currentKey == nil)
+
+        let state = try await setup.manager.recover(with: code, from: backup)
+        #expect(state == KeyState(keys: .present([key.id]), backup: .incomplete(madeAt: Self.monday)))
+        #expect(setup.currentKey == key.id)
+        #expect(try setup.store.keys().map(\.key) == [key])
+    }
+
     @Test("A wrong code, a missing copy or an unreadable one recovers nothing")
     func recoverFails() async throws {
         let setup = try Setup()

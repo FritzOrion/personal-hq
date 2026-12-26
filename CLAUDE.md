@@ -68,6 +68,7 @@ Nothing personal may be committed, pushed, or written in a commit message, PR, i
   - step S3 of the sync plan: the trash in the data layer. Deleted items wait there until the owner erases them. The Trash screen comes with the first module that has items.
   - step S4 of the sync plan: edit times and signatures ([spec](docs/privacy/encryption-format.md)), and the change log (`ChangeLog`), which records what each device has to send. Nothing sends it yet.
   - step S5 of the sync plan: the sync service, in `server/sync/`. It runs only on a Mac and has no login yet, so it can't go online.
+  - step S7 of the sync plan: the backup file and restore (`Backup`, [spec](docs/privacy/encryption-format.md)). With only the file and the recovery code, an empty Atrium gets everything back. Nothing in the app makes backups yet.
   - spike B2 on paper ([ADR 0019](docs/decisions/0019-google-rules-for-ai-tools.md), approved): Google's rules for AI tools apply to Atrium from Phase 3. The answer is go, with Google access split by purpose (rule 11). The live check comes in Phase 3.
   - spike C1, built ([ADR 0020](docs/decisions/0020-chatgpt-and-claude-tabs.md)): the Assistant shows ChatGPT and Claude in tabs, each with its own saved sign-in on the device (`EmbeddedSites`, `WebEmbedding`, `AIHub`). The tabs handle uploads, the microphone and sign-in windows such as Apple's, which the owner's test tries on the real sites. Atrium never scripts the pages. A sign-in record of dates only feeds More › Sign-in Test, and `make signin-test-app` builds the Mac copy that runs the 30-day test.
   - spike C2, the note editor ([ADR 0021](docs/decisions/0021-tiptap-for-notes-and-journal.md)): Notes and the Journal will use Tiptap in a web view, chosen after a blind test on the Mac. The same page passes the editor's 81 shared behaviors on the iPhone simulator. Phase 1B builds it in the `Editor` target.
@@ -75,9 +76,8 @@ Nothing personal may be committed, pushed, or written in a commit message, PR, i
   - the name Atrium, the app icon and the Mac menu bar symbol ([ADR 0023](docs/decisions/0023-rename-to-atrium.md))
 - **Next:**
   1. The owner's setup steps in PLAN.md §18.
-  2. **Data-layer step 4, sync,** in the steps of `private/plans/sync-d1/PLAN.md`, which the owner approved on 2026-12-25. Steps S0 (signing), S1 (ADR 0024), and S2 to S5 are done.
-     - S6: the sync engine. Waiting rows also open after each page it reads.
-     - S7: the backup file and restore
+  2. **Data-layer step 4, sync,** in the steps of `private/plans/sync-d1/PLAN.md`, which the owner approved on 2026-12-25. Steps S0 (signing), S1 (ADR 0024), S2 to S5, and S7 are done.
+     - S6: the sync engine. Waiting rows also open after each page it reads. Its Settings › Sync screens and Today notices follow the mockup the owner approved on 2026-12-26 (`docs/design/sync-mockup.html`).
      - S8: sign-in and the first deploy. The `keyBackup` row syncs, so the recovery code works on another device, and a device detects whether Atrium was set up before (ADR 0018, Consequences).
      - S9: daily backups, a week on three devices with made-up data (spike C5), then real data once the owner says go
   3. The rest of Phase 0:
@@ -109,7 +109,7 @@ Nothing personal may be committed, pushed, or written in a commit message, PR, i
 |---|---|
 | `docs/PLAN.md` | The plan: modules, architecture, roadmap, costs, risks, decisions |
 | `docs/decisions/` | ADRs, one per accepted decision (template in its README) |
-| `docs/design/` | The approved mockup (`dashboard-mockup.html`) and `tokens.md` (design tokens and theming rules) |
+| `docs/design/` | The approved mockups (`dashboard-mockup.html`, `encryption-mockup.html`, `sync-mockup.html`) and `tokens.md` (design tokens and theming rules) |
 | `docs/privacy/data-map.md` | Every place Atrium's data can go: who can read it, how long it's kept, and the owner's controls |
 | `docs/privacy/encryption-format.md` | Atrium's sealed-value format (`hq1`): keys, padding, encryption and test vectors |
 | `private/` | Owner context, research and samples. Local only (see above). |
@@ -150,6 +150,9 @@ Nothing personal may be committed, pushed, or written in a commit message, PR, i
       - When keys arrive, it opens the waiting rows in the background.
       - It makes the first key, and locks a copy of every key with the recovery code into the one-row `keyBackup` table.
       - It never deletes a key.
+    - **A backup** (`Backup`) is one encrypted file, in the `ab1` format, that the recovery code alone can open. It copies the sealed tables, `versions` and `erasedRows`, so a restored device acts like one that was offline since the backup was made.
+      - It restores only into an empty Atrium, all of it or none.
+      - A new table that syncing needs joins `Backup.tables`. Its columns are text or integers, because SQLite's JSON rounds a real and turns a blob into NULL.
     - **The database file** is `AtriumDatabase.defaultURL()`: `Application Support/Atrium/Atrium.sqlite`. Its folder, `DeviceFolder.url()`, is excluded from device backups on iPhone and iPad, so plaintext never reaches iCloud Backup. Other files that must stay on the device go there too, such as the Assistant's sign-in record.
   - **Search:** FTS5. A content-addressed blob store lives in the App Group container.
   - **Revisions:** an append-only `revisions` table for long text.
@@ -269,7 +272,7 @@ Nothing personal may be committed, pushed, or written in a commit message, PR, i
   - **Delete an item with `moveToTrash`.** A plain `DELETE` of a synced row fails.
   - **List items from the table's generated view,** such as `visibleTasks`. The table itself also holds what's in the trash.
   - **Never `INSERT OR REPLACE` into a synced table.** Replacing a list deletes it first, which takes its items out of it on this device. Use an upsert.
-- **The `hq1` format, `as1` signatures, edit times, the recovery code and the `hqr1` locked copy are frozen.** Data already sealed, edits already signed and codes on paper depend on them. A change needs a new version (`hq2`, `as2`, `hqr2`), and [the spec](docs/privacy/encryption-format.md) changes with it. Edit times have no version, so they never change. Their known-answer tests come from an independent implementation (`scripts/sealing-reference.py`); don't regenerate them from Atrium's own code. Its labels still say `HQ` and `hq` on purpose, because they're inputs to the encryption, so never rename them ([ADR 0023](docs/decisions/0023-rename-to-atrium.md)).
+- **The `hq1` format, `as1` signatures, edit times, the recovery code and the `hqr1` locked copy are frozen.** Data already sealed, edits already signed and codes on paper depend on them. A change needs a new version (`hq2`, `as2`, `hqr2`), and [the spec](docs/privacy/encryption-format.md) changes with it. Edit times have no version, so they never change. Their known-answer tests come from an independent implementation (`scripts/sealing-reference.py`); don't regenerate them from Atrium's own code. Its labels still say `HQ` and `hq` on purpose, because they're inputs to the encryption, so never rename them ([ADR 0023](docs/decisions/0023-rename-to-atrium.md)). The backup format (`ab1`) freezes with the first real backup, in step S9.
 - **Macros:** SQLiteData's dependencies (swift-structured-queries, swift-perception) use Swift macros.
   - Opening the project in Xcode asks to "Trust & Enable" them once.
   - `make` passes `-skipMacroValidation` to `xcodebuild`, which otherwise stops at that prompt.
@@ -370,6 +373,7 @@ Nothing personal may be committed, pushed, or written in a commit message, PR, i
 | `make test-scripts` | Tests the privacy check against throwaway repos, with macOS's bash 3.2. |
 | `make test-docker` | Runs the portable Swift tests and the script tests in a Linux container (`swift:6.4.4-noble`, read-only source, no network). Needs Docker running. |
 | `make test-sync-service` | Installs the sync service's packages from the lockfile, checks its types and runs its tests on Cloudflare's local runtime. Needs Node 24 and pnpm, and no account. |
+| `make restore-drill` | Backs up 50,000 made-up items, deletes them, and restores them with only the file and the recovery code. The files stay in `build/restore-drill/`. The first Release build takes about four minutes. |
 | `make snapshots` | Runs the snapshot tests on the iPhone 18 Pro simulator. `make snapshots RECORD=all` re-records them; review every image before committing. |
 | `make shot` | Builds, then screenshots one screen on the iPhone simulator into `build/shots/`, e.g. `make shot SHOT=controls ARGS="-AtriumLink atrium://gallery/controls"`. `ATRIUM_SHOT_DEVICE` and `ATRIUM_SHOT_PHASE` pick another simulator or time of day. |
 | `make shots` | Builds, then screenshots each time of day, the palette, the gallery, the encryption screens, Reduce Transparency, Increase Contrast, a large text size and both ends of the Liquid Glass slider on iPhone and iPad, into `build/shots/`. |

@@ -127,13 +127,22 @@ public actor KeyManager {
         return try await refresh()
     }
 
-    /// Unlocks the locked copy with `code`, and stores its keys on this device, and so in iCloud Keychain.
+    /// Unlocks the locked copy on this device with `code`, and stores its keys on this device, and so in iCloud Keychain.
     ///
     /// - Throws: `KeyManagerError.noBackup` if there's no locked copy on this device, `.lockedKeys` if it
     ///   can't be read or `code` doesn't open it, and `.keyStore` if the keys can't be stored.
     @discardableResult
     public func recover(with code: RecoveryCode) async throws(KeyManagerError) -> KeyState {
-        let backup = try await requireBackup()
+        try await recover(with: code, from: requireBackup())
+    }
+
+    /// Unlocks `backup` with `code`, and stores its keys on this device, and so in iCloud Keychain. It's for a locked
+    /// copy from somewhere else, such as a backup file (`KeyBackup.read(fromBackupAt:)`). It doesn't save the copy.
+    ///
+    /// - Throws: `KeyManagerError.lockedKeys` if the copy can't be read or `code` doesn't open it, and `.keyStore` if the
+    ///   keys can't be stored.
+    @discardableResult
+    public func recover(with code: RecoveryCode, from backup: KeyBackup) async throws(KeyManagerError) -> KeyState {
         let recovered = try Self.unlock(backup, with: code)
         // The copy doesn't say when its keys were made. Dates just before the code was made keep the copy's
         // order, so the key that sealed new values when the code was made still does.

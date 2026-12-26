@@ -1,6 +1,6 @@
 # Atrium developer commands. Run `make help` to list them.
 .PHONY: help bootstrap privacy-check gen build build-mac build-ios build-ipad test test-ios test-scripts test-docker \
-	test-sync-service snapshots shot shots contrast hitches iphone signin-test-app lint format check
+	test-sync-service restore-drill snapshots shot shots contrast hitches iphone signin-test-app lint format check
 
 # Use the full Xcode even when xcode-select points at the Command Line Tools (CLAUDE.md, Environment).
 DEVELOPER_DIR ?= /Applications/Xcode.app/Contents/Developer
@@ -81,6 +81,14 @@ test-docker: ## Run the portable Swift tests and the script tests in a Linux con
 # usage figures.
 test-sync-service: ## Check the sync service's types and run its tests (needs Node 24 and pnpm)
 	cd server/sync && pnpm install --frozen-lockfile && pnpm check
+
+# Each half runs in a process of its own (RestoreDrill.swift). The made-up backup, its recovery code and what it holds stay
+# in build/restore-drill. The first Release build takes about four minutes.
+RESTORE_DRILL := cd Packages/AtriumKit && ATRIUM_RESTORE_DRILL="$(CURDIR)/build/restore-drill" \
+	swift test -c release -Xswiftc -enable-testing
+restore-drill: ## Back up 50,000 made-up items, delete them, and restore them with only the file and the code
+	$(RESTORE_DRILL) --filter RestoreDrill/backUp
+	$(RESTORE_DRILL) --skip-build --filter RestoreDrill/restore
 
 # Uses Xcode's default DerivedData: the simulator can't load test bundles from inside ~/Documents.
 snapshots: ## Run the snapshot tests on the iPhone simulator (RECORD=all re-records)
