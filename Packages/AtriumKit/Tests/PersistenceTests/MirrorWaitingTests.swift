@@ -30,11 +30,11 @@ struct MirrorWaitingTests {
         try fixture.logWrites(to: "sealedTasks")
 
         #expect(try fixture.openWaitingRows() == 2)
-        #expect(try fixture.values("lists", list) == ["id": .text(list.lowercased), "title": .text("Food")])
+        #expect(try fixture.values("lists", list)?["title"] == .text("Food"))
         #expect(
             try fixture.values("tasks", task) == [
                 "id": .text(task.lowercased), "listID": .text(list.lowercased), "title": .text("Milk"),
-                "isDone": .integer(1),
+                "isDone": .integer(1), "deletedAt": .null,
             ]
         )
         #expect(try fixture.waitingRows().isEmpty)
@@ -48,7 +48,7 @@ struct MirrorWaitingTests {
         // triggers that fire, SQLite would turn `INSERT OR IGNORE` into `INSERT OR ABORT`.
         let fixture = try MirrorFixture(withKey: false)
         let list = UUID()
-        try fixture.fromSync("sealedLists", list, sealing: ["title": .text("Groceries")])
+        try fixture.fromSync("sealedLists", list, sealing: ["title": .text("Groceries"), "deletedAt": .null])
 
         try fixture.fromSync("sealedLists", list, sealing: ["title": .text("Food")])
 
@@ -112,7 +112,7 @@ struct MirrorWaitingTests {
         try fixture.fromSync("sealedLists", groceries, sealing: ["title": .text("Groceries")])
         try fixture.fromSync(
             "sealedTasks", task,
-            sealing: ["title": .text("Milk"), "isDone": .integer(0)],
+            sealing: ["title": .text("Milk"), "isDone": .integer(0), "deletedAt": .null],
             asIs: ["listID": groceries.lowercased]
         )
         // Another device renames the task and moves it to a new list, which can't be opened yet, so the
@@ -129,7 +129,7 @@ struct MirrorWaitingTests {
 
         let bothEdits: [String: PlainValue] = [
             "id": .text(task.lowercased), "listID": .text(errands.lowercased), "title": .text("Oat milk"),
-            "isDone": .integer(1),
+            "isDone": .integer(1), "deletedAt": .null,
         ]
         #expect(try fixture.opened("sealedTasks", task) == bothEdits)
 

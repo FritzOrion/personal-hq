@@ -44,7 +44,9 @@ extension SealedMirror {
             throw SyncSchemaError.missingTable(list)
         }
         try checkEverySealedTableIsDescribed(in: db)
-        return try tables.map { try MirroredTable(checking: $0, children: children(of: $0), in: db) }
+        let mirroredTables = try tables.map { try MirroredTable(checking: $0, children: children(of: $0), in: db) }
+        try checkNothingStopsAnErase(in: db)
+        return mirroredTables
     }
 
     /// The columns of other tables that refer to `parent`.
@@ -64,7 +66,6 @@ extension SealedMirror {
             for name in [table.name] + table.syncedColumns where !FieldAddress.isPlainName(name) {
                 throw .invalidName(name)
             }
-            guard !table.syncedColumns.isEmpty else { throw .nothingToSync(table: table.name) }
             var columns: Set = ["id"]
             for column in table.syncedColumns where !columns.insert(column.lowercased()).inserted {
                 throw .duplicateColumn(table: table.name, column: column)
@@ -72,7 +73,8 @@ extension SealedMirror {
             for reference in table.references where !plainTables.contains(reference.parent) {
                 throw .parentNotDescribedFirst(table: table.name, column: reference.column, parent: reference.parent)
             }
-            for name in [table.name, table.sealedName] where !allTables.insert(name.lowercased()).inserted {
+            for name in [table.name, table.sealedName, table.visibleName]
+            where !allTables.insert(name.lowercased()).inserted {
                 throw .duplicateTable(name)
             }
             plainTables.insert(table.name)
@@ -91,6 +93,39 @@ extension SealedMirror {
             throw SyncSchemaError.undescribedSealedTable(table)
         }
     }
+
+    /// Checks that no table that doesn't sync can stop a synced row from being deleted, with a foreign key to that
+    /// row or to one that's deleted along with it. The synced tables' own keys are checked already.
+    private func checkNothingStopsAnErase(in db: Database) throws {
+        let keys = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT "child"."name" AS "child", "key"."from" AS "column", lower("key"."table") AS "parent",
+                    "key"."on_delete" AS "action", "column"."notnull" AS "isNotNull"
+                FROM "main"."sqlite_schema" AS "child"
+                JOIN pragma_foreign_key_list("child"."name", 'main') AS "key"
+                JOIN pragma_table_info("child"."name", 'main') AS "column"
+                    ON "column"."name" = "key"."from" COLLATE NOCASE
+                WHERE "child"."type" = 'table'
+                ORDER BY "child"."name", "key"."id", "key"."seq"
+                """
+        )
+        var parents = tables.flatMap { [$0.name.lowercased(), $0.sealedName.lowercased()] }
+        var seen = Set(parents)
+        while let parent = parents.popLast() {
+            for key in keys where key["parent"] == parent {
+                let child: String = key["child"]
+                switch key["action"] as String {
+                case "CASCADE":
+                    if seen.insert(child.lowercased()).inserted { parents.append(child.lowercased()) }
+                case "SET NULL" where !key["isNotNull"]:
+                    break
+                default:
+                    throw SyncSchemaError.blockingForeignKey(table: child, column: key["column"])
+                }
+            }
+        }
+    }
 }
 
 // MARK: - Checking each table
@@ -107,9 +142,13 @@ extension MirroredTable {
         for name in table.syncedColumns where sealedInfo[name]?.isOptionalText != true {
             throw SyncSchemaError.invalidSealedColumn(table: table.sealedName, column: name)
         }
+        guard plainInfo[SyncedTable.deletedAt]?.isOptionalText == true else {
+            throw SyncSchemaError.invalidDeletedAt(table: table.name)
+        }
         for reference in table.references where plainInfo[reference.column]?.isOptionalText != true {
             throw SyncSchemaError.invalidReference(table: table.name, column: reference.column)
         }
+        try Self.checkIndexes(of: table, in: db)
 
         plain = table.name
         sealed = table.sealedName
@@ -198,6 +237,23 @@ extension MirroredTable {
                 ((key["to"] as String?) ?? "id").lowercased() == "id",
                 key["on_delete"] == "SET NULL"
             else { throw SyncSchemaError.invalidReference(table: table.name, column: reference.column) }
+        }
+    }
+
+    /// Checks that each plaintext reference has an index that starts with it. To erase a row, SQLite looks up what
+    /// refers to it, and without an index it reads the whole table for each row erased.
+    private static func checkIndexes(of table: SyncedTable, in db: Database) throws {
+        let indexed = try String.fetchSet(
+            db,
+            sql: """
+                SELECT lower("column"."name") FROM pragma_index_list(?, 'main') AS "index"
+                JOIN pragma_index_info("index"."name", 'main') AS "column"
+                WHERE "column"."seqno" = 0 AND "column"."name" IS NOT NULL AND NOT "index"."partial"
+                """,
+            arguments: [table.name]
+        )
+        for reference in table.references where !indexed.contains(reference.column.lowercased()) {
+            throw SyncSchemaError.unindexedReference(table: table.name, column: reference.column)
         }
     }
 

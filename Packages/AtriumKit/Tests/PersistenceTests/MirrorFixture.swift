@@ -6,53 +6,59 @@ import Testing
 
 @testable import Persistence
 
-/// Atrium's database for a test, opened the way the app opens it, with four synced tables:
+/// Atrium's database for a test, opened the way the app opens it, with five synced tables:
 /// - `lists`, with a title
 /// - `tasks`, each in a list or none (`listID`), with a title and a done flag
-/// - `notes`, with a column of each kind a synced table can have, and a list or none
-/// - `links`, each from one list to another
+/// - `notes`, with a column of each kind a synced table can have. Each refers to a list or none, but isn't in it.
+/// - `links`, each of which refers to two lists
+/// - `photos`, each part of a task, a note, both or neither
 ///
 /// `edit(_:_:)` writes as the owner does, and `fromSync(_:_:)` as Atrium's sync engine will when it saves a
 /// change from another device.
 struct MirrorFixture {
     static let mirror = SealedMirror([
         SyncedTable("lists", sealing: ["title"]),
-        SyncedTable("tasks", sealing: ["title", "isDone"], references: ["listID": "lists"]),
+        SyncedTable("tasks", sealing: ["title", "isDone"], belongsTo: ["listID": "lists"]),
         SyncedTable(
             "notes",
             sealing: ["title", "body", "isPinned", "score", "thumbnail", "color", "extra"],
-            references: ["listID": "lists"]
+            refersTo: ["listID": "lists"]
         ),
-        SyncedTable("links", sealing: ["label"], references: ["fromID": "lists", "toID": "lists"]),
+        SyncedTable("links", sealing: ["label"], refersTo: ["fromID": "lists", "toID": "lists"]),
+        SyncedTable("photos", sealing: ["caption"], belongsTo: ["taskID": "tasks", "noteID": "notes"]),
     ])
 
     /// The fixture's tables, as a module's migration would create them.
     static var migrator: DatabaseMigrator {
         var migrator = DatabaseMigrator()
-        migrator.registerMigration("Test: create lists, tasks, notes and links") { db in
+        migrator.registerMigration("Test: create lists, tasks, notes, links and photos") { db in
             try db.execute(
                 sql: """
                     CREATE TABLE "lists" (
                         "id" TEXT PRIMARY KEY NOT NULL ON CONFLICT REPLACE DEFAULT (uuid()),
-                        "title" TEXT NOT NULL DEFAULT ''
+                        "title" TEXT NOT NULL DEFAULT '',
+                        "deletedAt" TEXT
                     ) STRICT;
                     CREATE TABLE "sealedLists" (
                         "id" TEXT PRIMARY KEY NOT NULL ON CONFLICT REPLACE DEFAULT (uuid()),
-                        "title" TEXT
+                        "title" TEXT,
+                        "deletedAt" TEXT
                     ) STRICT;
 
                     CREATE TABLE "tasks" (
                         "id" TEXT PRIMARY KEY NOT NULL ON CONFLICT REPLACE DEFAULT (uuid()),
                         "listID" TEXT REFERENCES "lists"("id") ON DELETE SET NULL,
                         "title" TEXT NOT NULL DEFAULT '',
-                        "isDone" INTEGER NOT NULL DEFAULT 0
+                        "isDone" INTEGER NOT NULL DEFAULT 0,
+                        "deletedAt" TEXT
                     ) STRICT;
                     CREATE INDEX "tasks_listID" ON "tasks"("listID");
                     CREATE TABLE "sealedTasks" (
                         "id" TEXT PRIMARY KEY NOT NULL ON CONFLICT REPLACE DEFAULT (uuid()),
                         "listID" TEXT,
                         "title" TEXT,
-                        "isDone" TEXT
+                        "isDone" TEXT,
+                        "deletedAt" TEXT
                     ) STRICT;
                     CREATE INDEX "sealedTasks_listID" ON "sealedTasks"("listID");
 
@@ -65,7 +71,8 @@ struct MirrorFixture {
                         "score" REAL,
                         "thumbnail" BLOB,
                         "color" TEXT DEFAULT 'blue',
-                        "extra" ANY
+                        "extra" ANY,
+                        "deletedAt" TEXT
                     ) STRICT;
                     CREATE INDEX "notes_listID" ON "notes"("listID");
                     CREATE TABLE "sealedNotes" (
@@ -77,7 +84,8 @@ struct MirrorFixture {
                         "score" TEXT,
                         "thumbnail" TEXT,
                         "color" TEXT,
-                        "extra" TEXT
+                        "extra" TEXT,
+                        "deletedAt" TEXT
                     ) STRICT;
                     CREATE INDEX "sealedNotes_listID" ON "sealedNotes"("listID");
 
@@ -85,13 +93,34 @@ struct MirrorFixture {
                         "id" TEXT PRIMARY KEY NOT NULL ON CONFLICT REPLACE DEFAULT (uuid()),
                         "fromID" TEXT REFERENCES "lists"("id") ON DELETE SET NULL,
                         "toID" TEXT REFERENCES "lists"("id") ON DELETE SET NULL,
-                        "label" TEXT NOT NULL DEFAULT ''
+                        "label" TEXT NOT NULL DEFAULT '',
+                        "deletedAt" TEXT
                     ) STRICT;
+                    CREATE INDEX "links_fromID" ON "links"("fromID");
+                    CREATE INDEX "links_toID" ON "links"("toID");
                     CREATE TABLE "sealedLinks" (
                         "id" TEXT PRIMARY KEY NOT NULL ON CONFLICT REPLACE DEFAULT (uuid()),
                         "fromID" TEXT,
                         "toID" TEXT,
-                        "label" TEXT
+                        "label" TEXT,
+                        "deletedAt" TEXT
+                    ) STRICT;
+
+                    CREATE TABLE "photos" (
+                        "id" TEXT PRIMARY KEY NOT NULL ON CONFLICT REPLACE DEFAULT (uuid()),
+                        "taskID" TEXT REFERENCES "tasks"("id") ON DELETE SET NULL,
+                        "noteID" TEXT REFERENCES "notes"("id") ON DELETE SET NULL,
+                        "caption" TEXT NOT NULL DEFAULT '',
+                        "deletedAt" TEXT
+                    ) STRICT;
+                    CREATE INDEX "photos_taskID" ON "photos"("taskID");
+                    CREATE INDEX "photos_noteID" ON "photos"("noteID");
+                    CREATE TABLE "sealedPhotos" (
+                        "id" TEXT PRIMARY KEY NOT NULL ON CONFLICT REPLACE DEFAULT (uuid()),
+                        "taskID" TEXT,
+                        "noteID" TEXT,
+                        "caption" TEXT,
+                        "deletedAt" TEXT
                     ) STRICT;
                     """
             )
@@ -128,6 +157,19 @@ struct MirrorFixture {
     /// Writes as the owner does, through the app.
     func edit(_ sql: String, _ arguments: StatementArguments = StatementArguments()) throws {
         try database.write { try $0.execute(sql: sql, arguments: arguments) }
+    }
+
+    func moveToTrash(_ items: SyncedItem..., at date: Date = Date()) throws {
+        try database.write { try Self.mirror.moveToTrash(items, at: date, in: $0) }
+    }
+
+    func putBack(_ items: SyncedItem...) throws {
+        try database.write { try Self.mirror.putBack(items, in: $0) }
+    }
+
+    @discardableResult
+    func erase(_ items: SyncedItem...) throws -> Set<SyncedItem> {
+        try database.write { try Self.mirror.erase(items, in: $0) }
     }
 
     /// Writes as the sync engine will when it saves changes from other devices.

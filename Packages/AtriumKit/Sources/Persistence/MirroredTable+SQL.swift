@@ -7,18 +7,19 @@ import GRDB
 /// What runs while Atrium saves a change from another device must never fail. Atrium's sync engine (ADR 0024)
 /// will save a page of changes in one transaction, so one failure would block the whole page. So:
 /// - Opening a row first rules out everything the plaintext table could refuse (`openRow(id:)`).
+/// - No table can keep an erased row from being deleted. The launch check refuses a foreign key that would.
 /// - No statement uses `OR IGNORE` or `OR REPLACE`. Inside a trigger, SQLite swaps those for the conflict
 ///   policy of the statement that fired it, and an upsert's update makes that `ABORT`. An upsert clause
 ///   (`ON CONFLICT … DO …`) belongs to its own statement, so the triggers use those.
 extension MirroredTable {
     /// The statements that create the triggers:
-    /// - on the plaintext table: keep each row's ID; seal the owner's inserts, updates and deletes; and take
-    ///   a row that opened off the waiting list.
+    /// - on the plaintext table: keep each row's ID; refuse a delete that skips the trash; seal the owner's inserts,
+    ///   updates and erases; and take a row that opened off the waiting list.
     /// - on the sealed table: open the inserts and updates that come from other devices; delete the plaintext
     ///   copy of an erased row, and list it as erased; and give a row that comes back its children again.
     var triggers: [String] {
         [
-            keepID, sealInsert, sealUpdate, sealDelete, opened(on: "INSERT"), opened(on: "UPDATE"),
+            keepID, refuseDelete, sealInsert, sealUpdate, sealDelete, opened(on: "INSERT"), opened(on: "UPDATE"),
             openFromSync(on: "INSERT"), openFromSync(on: "UPDATE"), erase, comeBack,
         ]
     }
@@ -88,6 +89,18 @@ extension MirroredTable {
         """
     }
 
+    /// Refuses to delete a row unless Atrium is erasing it from the trash, or another device erased it.
+    private var refuseDelete: String {
+        """
+        CREATE TEMPORARY TRIGGER \(triggerName("refuseDelete", on: plain))
+        BEFORE DELETE ON \(quoted(plain))
+        FOR EACH ROW WHEN \(isLocalEdit) AND NOT atrium_is_erasing()
+        BEGIN
+        SELECT RAISE(ABORT, 'A synced row can''t be deleted. Move it to the trash instead');
+        END
+        """
+    }
+
     /// Seals a new row whole. If a sealed copy with its ID is waiting to be opened, the new row replaces it,
     /// and it stops waiting.
     private var sealInsert: String {
@@ -131,7 +144,7 @@ extension MirroredTable {
             """
     }
 
-    /// Deletes the sealed copy of a row the owner deleted, so the delete syncs.
+    /// Deletes the sealed copy of a row the owner erased, so the erase syncs.
     private var sealDelete: String {
         """
         CREATE TEMPORARY TRIGGER \(triggerName("sealDelete", on: plain))

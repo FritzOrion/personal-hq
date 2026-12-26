@@ -8,9 +8,11 @@ import GRDB
 ///   an edit, so nothing is sent back.
 /// - **Atrium opening rows that waited** (`SealedMirror.openWaitingRows(in:)`). Not an edit either.
 ///
-/// Two SQL functions tell the triggers which, and every connection has them:
+/// SQL functions tell the triggers which, and every connection has them:
 /// - `atrium_is_syncing()` is 1 while Atrium saves changes from other devices.
 /// - `atrium_is_reopening()` is 1 while Atrium opens rows that waited.
+/// - `atrium_is_erasing()` is 1 while Atrium erases items from the trash. That's the owner's own edit, and the only
+///   one that may delete a row.
 ///
 /// When a row is erased, SQLite itself clears the references to it. That's neither an edit nor a row that opened,
 /// and the triggers tell it from the data (`MirroredTable.clearsReference`).
@@ -20,6 +22,8 @@ enum WriteOrigin {
     @TaskLocal static var isSyncing = false
     /// Whether Atrium is opening rows that waited. Only `SealedMirror.openWaitingRows(in:)` sets it.
     @TaskLocal static var isReopening = false
+    /// Whether Atrium is erasing items from the trash. Only `SealedMirror.erase(_:in:)` sets it.
+    @TaskLocal static var isErasing = false
 
     static func install(in db: Database) {
         db.add(
@@ -30,6 +34,11 @@ enum WriteOrigin {
         db.add(
             function: DatabaseFunction("atrium_is_reopening", argumentCount: 0, pure: false) { _ in
                 isReopening
+            }
+        )
+        db.add(
+            function: DatabaseFunction("atrium_is_erasing", argumentCount: 0, pure: false) { _ in
+                isErasing
             }
         )
     }

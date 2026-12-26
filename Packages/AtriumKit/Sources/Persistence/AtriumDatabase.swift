@@ -6,8 +6,8 @@ import SQLiteData
 public enum AtriumDatabase {
     /// Opens the database at `url`, creating it if needed, and gets it ready:
     /// 1. It runs the migrations it hasn't run yet: Atrium's own first, then `migrator`'s.
-    /// 2. It checks the synced tables against `mirror`, and creates their triggers on the connection that
-    ///    writes.
+    /// 2. It checks the synced tables against `mirror`, creates their triggers on the connection that writes, and
+    ///    creates the views that leave out what's in the trash.
     ///
     /// It doesn't open the rows that wait for a key. `KeyManager` does that in the background, in batches,
     /// because thousands of rows can wait, such as on a new device whose key arrived late.
@@ -73,7 +73,7 @@ public enum AtriumDatabase {
             )
         }
         // The locked copy of the keys (`KeyBackup`): one row, which will sync as it is, because the recovery code
-        // has locked it already. Its shape follows the rules for synced tables.
+        // has locked it already. Its shape follows the rules for synced tables, except that it has no trash.
         migrator.registerMigration("Persistence: create keyBackup") { db in
             try db.execute(
                 sql: """

@@ -65,6 +65,7 @@ Nothing personal may be committed, pushed, or written in a commit message, PR, i
   - signed builds for the Mac and iPhone (step S0 of the sync plan). In them, a made-up key made on the Mac arrived on the iPhone through iCloud Keychain. `make iphone` installs the app.
   - the decision to sync through Cloudflare D1 instead of iCloud ([ADR 0024](docs/decisions/0024-sync-through-cloudflare-d1.md)), after a prototype whose random tests lost nothing typed
   - step S2 of the sync plan: the data layer no longer depends on iCloud sync. Erasing a list leaves its items with no list, and they return if it does.
+  - step S3 of the sync plan: the trash in the data layer. Deleted items wait there until the owner erases them. The Trash screen comes with the first module that has items.
   - step S5 of the sync plan: the sync service, in `server/sync/`. It runs only on a Mac and has no login yet, so it can't go online.
   - spike B2 on paper ([ADR 0019](docs/decisions/0019-google-rules-for-ai-tools.md), approved): Google's rules for AI tools apply to Atrium from Phase 3. The answer is go, with Google access split by purpose (rule 11). The live check comes in Phase 3.
   - spike C1, built ([ADR 0020](docs/decisions/0020-chatgpt-and-claude-tabs.md)): the Assistant shows ChatGPT and Claude in tabs, each with its own saved sign-in on the device (`EmbeddedSites`, `WebEmbedding`, `AIHub`). The tabs handle uploads, the microphone and sign-in windows such as Apple's, which the owner's test tries on the real sites. Atrium never scripts the pages. A sign-in record of dates only feeds More › Sign-in Test, and `make signin-test-app` builds the Mac copy that runs the 30-day test.
@@ -73,8 +74,7 @@ Nothing personal may be committed, pushed, or written in a commit message, PR, i
   - the name Atrium, the app icon and the Mac menu bar symbol ([ADR 0023](docs/decisions/0023-rename-to-atrium.md))
 - **Next:**
   1. The owner's setup steps in PLAN.md §18.
-  2. **Data-layer step 4, sync,** in the steps of `private/plans/sync-d1/PLAN.md`, which the owner approved on 2026-12-25. Steps S0 (signing), S1 (ADR 0024), S2 and S5 are done.
-     - S3: the trash
+  2. **Data-layer step 4, sync,** in the steps of `private/plans/sync-d1/PLAN.md`, which the owner approved on 2026-12-25. Steps S0 (signing), S1 (ADR 0024), S2, S3 and S5 are done.
      - S4: edit times and signatures
      - S6: the sync engine. Waiting rows also open after each page it reads.
      - S7: the backup file and restore
@@ -140,6 +140,7 @@ Nothing personal may be committed, pushed, or written in a commit message, PR, i
     - `SealedMirror` lists the synced tables (`SyncedTable`), parents first. At every launch, `AtriumDatabase.open` checks them against the schema and creates their triggers on the connection that writes.
     - A synced row that can't be opened waits in `unopenedRows`, and its last good copy stays. That happens before the key arrives, for a damaged value or a newer format, and while its parent hasn't arrived or waits too. `SealedMirror.openWaitingRows(in:batchSize:)` opens what it can, parents first, in batches that are each a write of their own.
     - `erasedRows` lists the rows erased for good. An item whose list is there opens with no list. Its sealed copy keeps the list's ID, so it returns if the list does.
+    - **The trash** (`Trash.swift`): an item is in it while its `deletedAt` holds a date. What belongs to the item is hidden with it and returns with it. `SealedMirror` has `moveToTrash`, `putBack` and `erase`. Erasing also takes what the owner sees inside the item, and passes over anything that waits to be opened.
     - `SealingKeys` holds the keys. They may arrive after the database opens: until then, saving fails with `KeyUnavailableError` and values wait.
     - **Keys** ([ADR 0018](docs/decisions/0018-encryption-keys-and-recovery-code.md)): `KeyManager`, an actor, reads them from a `KeyStore` (`KeychainKeyStore` in the app, `InMemoryKeyStore` in tests and demos) and gives them to `SealingKeys`. The oldest key seals; the others only open.
       - When keys arrive, it opens the waiting rows in the background.
@@ -252,12 +253,17 @@ Nothing personal may be committed, pushed, or written in a commit message, PR, i
     - Both copies are `STRICT`.
     - Neither copy has a `CHECK`.
     - Each `NOT NULL` plaintext column has a default of its own type.
-    - Each plaintext reference is optional text, with no default and `ON DELETE SET NULL`. Sealed tables have no foreign keys.
+    - Both copies have a `deletedAt TEXT` column, which descriptions never name.
+    - Each plaintext reference is optional text, with no default, `ON DELETE SET NULL` and an index that starts with it. Sealed tables have no foreign keys.
+    - A reference is `belongsTo` (the item is hidden and erased with its parent, like a task in a list) or `refersTo` (it isn't).
+    - A table that doesn't sync may refer to a synced row only with `ON DELETE CASCADE`, or `SET NULL` on a column that can be NULL. Anything else would stop an erase.
     - To add a synced table, a migration creates both `x` and `sealedX`, and a `SyncedTable` joins the mirror's list after its parents.
   - **Only `AtriumDatabase.open` may open Atrium's database for writing.** The triggers are temporary and live on its writer, so edits from another connection would never sync.
   - **Nothing that runs while Atrium saves a synced change may fail.** The engine will save a page of changes in one transaction, so one failure would block the page.
     - Inside a trigger, SQLite swaps `OR IGNORE` and `OR REPLACE` for the policy of the statement that fired it, and an upsert's update makes that `ABORT`.
     - So triggers use upsert clauses (`ON CONFLICT … DO …`) and `WHERE` conditions instead.
+  - **Delete an item with `moveToTrash`.** A plain `DELETE` of a synced row fails.
+  - **List items from the table's generated view,** such as `visibleTasks`. The table itself also holds what's in the trash.
   - **Never `INSERT OR REPLACE` into a synced table.** Replacing a list deletes it first, which takes its items out of it on this device. Use an upsert.
 - **The `hq1` format, the recovery code and the `hqr1` locked copy are frozen.** Data already sealed and codes on paper depend on them, so a change needs a new version (`hq2`, `hqr2`), and [the spec](docs/privacy/encryption-format.md) changes with it. Their known-answer tests come from an independent implementation (`scripts/sealing-reference.py`); don't regenerate them from Atrium's own code. Its labels still say `HQ` and `hq` on purpose, because they're inputs to the encryption, so never rename them ([ADR 0023](docs/decisions/0023-rename-to-atrium.md)).
 - **Macros:** SQLiteData's dependencies (swift-structured-queries, swift-perception) use Swift macros.

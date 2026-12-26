@@ -30,8 +30,9 @@ struct MirrorSyncTests {
         var expected = values
         expected["id"] = .text(note.lowercased)
         expected["listID"] = .text(list.lowercased)
+        expected["deletedAt"] = .null
         #expect(try fixture.values("notes", note) == expected)
-        #expect(try fixture.values("lists", list) == ["id": .text(list.lowercased), "title": .text("Groceries")])
+        #expect(try fixture.values("lists", list)?["title"] == .text("Groceries"))
         #expect(try fixture.writes(to: "sealedNotes") == ["INSERT while syncing"])
         #expect(try fixture.waitingRows().isEmpty)
     }
@@ -50,7 +51,7 @@ struct MirrorSyncTests {
     func update() throws {
         try fixture.logWrites(to: "sealedLists")
         try fixture.fromSync("sealedLists", list, sealing: ["title": .text("Food")])
-        #expect(try fixture.values("lists", list) == ["id": .text(list.lowercased), "title": .text("Food")])
+        #expect(try fixture.values("lists", list)?["title"] == .text("Food"))
         #expect(try fixture.writes(to: "sealedLists") == ["UPDATE while syncing"])
     }
 
@@ -68,6 +69,7 @@ struct MirrorSyncTests {
             try fixture.values("notes", note) == [
                 "id": .text(note.lowercased), "listID": .null, "title": .text(""), "body": .text("Hello"),
                 "isPinned": .integer(0), "score": .null, "thumbnail": .null, "color": .text("blue"), "extra": .null,
+                "deletedAt": .null,
             ]
         )
     }

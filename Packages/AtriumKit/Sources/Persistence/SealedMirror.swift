@@ -1,7 +1,7 @@
 import GRDB
 
-/// Atrium's synced tables, and the triggers that keep each sealed table in step with its plaintext table
-/// (ADR 0017).
+/// Atrium's synced tables, the triggers that keep each sealed table in step with its plaintext table (ADR 0017),
+/// and the trash (`Trash.swift`).
 ///
 /// `AtriumDatabase.open(at:keys:migrator:mirror:)` checks every description against the database, then creates
 /// the triggers on the connection that writes:
@@ -10,10 +10,11 @@ import GRDB
 ///   time, so edits still merge field by field. Without the key, the edit fails rather than sync unsealed.
 /// - **Changes from other devices** to a sealed table are opened into its plaintext table. That isn't an edit,
 ///   so nothing is sent back.
-/// - **Deleting either copy** erases the row: it deletes the other copy, and lists the row in `erasedRows`.
+/// - **Erasing a row** deletes both copies, and lists the row in `erasedRows`. Only an item in the trash can be
+///   erased, or one that another device erased. Any other delete fails.
 ///
-/// Erasing a row never erases the rows that refer to it. The tasks of an erased list show no list, and their
-/// sealed rows keep its ID. If the list comes back, so do its tasks.
+/// The triggers never erase the rows that refer to an erased one. A task that outlives its list shows no list, and
+/// its sealed row keeps the list's ID. If the list comes back, the task returns to it.
 ///
 /// A row that can't be opened waits in a local list (`unopenedRows`) instead of failing the sync, and its last
 /// good plaintext copy stays. That happens when:
@@ -24,9 +25,9 @@ import GRDB
 ///
 /// `openWaitingRows(in:)` opens the rows that wait, parents first.
 ///
-/// App code reads and writes only the plaintext tables. Every process that writes to Atrium's database must open
-/// it with `AtriumDatabase.open(at:keys:migrator:mirror:)`: a connection without the triggers would save edits
-/// that never sync.
+/// App code writes only the plaintext tables, and reads them and their views. Every process that writes to
+/// Atrium's database must open it with `AtriumDatabase.open(at:keys:migrator:mirror:)`: a connection without the
+/// triggers would save edits that never sync.
 public struct SealedMirror: Sendable {
     /// The synced tables, each after the tables it refers to.
     public let tables: [SyncedTable]
@@ -45,7 +46,7 @@ public struct SealedMirror: Sendable {
     /// engine will also list rows this device never had, when it hears that they were erased (ADR 0024).
     static let erasedRows = "erasedRows"
 
-    /// Checks every description against the database, then creates the triggers.
+    /// Checks every description against the database, then creates the triggers and the views.
     ///
     /// The triggers are temporary: they exist only on `db`'s connection, which must be the one that writes.
     /// Atrium creates them afresh each time it opens the database, so they always match this version's code.
@@ -54,6 +55,9 @@ public struct SealedMirror: Sendable {
             for trigger in table.triggers {
                 try db.execute(sql: trigger)
             }
+        }
+        for table in tables {
+            try table.installVisibleView(in: db)
         }
     }
 

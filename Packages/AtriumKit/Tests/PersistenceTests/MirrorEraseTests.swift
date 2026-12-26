@@ -5,7 +5,7 @@ import Testing
 
 @testable import Persistence
 
-@Suite("Rows whose list is erased")
+@Suite("Rows that outlive their list")
 struct MirrorEraseTests {
     /// Who erases a list, or brings it back.
     enum Device: CaseIterable, Sendable {
@@ -17,30 +17,31 @@ struct MirrorEraseTests {
     let groceries = UUID()
     let errands = UUID()
     let milk = UUID()
+    let recipe = UUID()
 
     init() throws {
         fixture = try MirrorFixture()
     }
 
-    @Test("A task stays, with no list, and its sealed copy isn't touched", arguments: Device.allCases)
-    func taskStays(erasedOn device: Device) throws {
+    @Test(
+        "A note that refers to a list stays, with no list, and its sealed copy isn't touched",
+        arguments: Device.allCases)
+    func noteStays(erasedOn device: Device) throws {
         try addList(groceries)
-        try addTask(milk, in: groceries)
-        let sealed = try fixture.values("sealedTasks", milk)
-        try fixture.logWrites(to: "sealedTasks")
+        try addNote(recipe, about: groceries)
+        var expected = try #require(try fixture.values("notes", recipe))
+        let sealed = try fixture.values("sealedNotes", recipe)
+        try fixture.logWrites(to: "sealedNotes")
 
         try erase(groceries, on: device)
 
         #expect(try fixture.count("lists") == 0)
         #expect(try fixture.count("sealedLists") == 0)
-        #expect(
-            try fixture.values("tasks", milk) == [
-                "id": .text(milk.lowercased), "listID": .null, "title": .text("Milk"), "isDone": .integer(0),
-            ]
-        )
+        expected["listID"] = .null
+        #expect(try fixture.values("notes", recipe) == expected)
         #expect(sealed?["listID"] == .text(groceries.lowercased))
-        #expect(try fixture.values("sealedTasks", milk) == sealed)
-        #expect(try fixture.writes(to: "sealedTasks").isEmpty)
+        #expect(try fixture.values("sealedNotes", recipe) == sealed)
+        #expect(try fixture.writes(to: "sealedNotes").isEmpty)
         #expect(try fixture.waitingRows().isEmpty)
         #expect(try fixture.erasedRows() == ["sealedLists \(groceries.lowercased)"])
     }
@@ -81,28 +82,30 @@ struct MirrorEraseTests {
         #expect(try fixture.waitingRows().isEmpty)
     }
 
-    @Test("When the list comes back, so does everything in it", arguments: Device.allCases, Device.allCases)
+    @Test(
+        "When the list comes back, everything that named it names it again",
+        arguments: Device.allCases, Device.allCases
+    )
     func listComesBack(erasedOn eraser: Device, backOn returner: Device) throws {
-        let recipe = UUID()
+        let link = UUID()
         try addList(groceries)
-        try addTask(milk, in: groceries)
+        try addNote(recipe, about: groceries)
         try fixture.edit(
-            #"INSERT INTO "notes" ("id", "listID", "title") VALUES (?, ?, 'Recipe')"#,
-            [recipe.lowercased, groceries.lowercased]
+            #"INSERT INTO "links" ("id", "toID") VALUES (?, ?)"#, [link.lowercased, groceries.lowercased]
         )
         try erase(groceries, on: eraser)
-        // The owner edits the task while it shows no list.
-        try fixture.edit(#"UPDATE "tasks" SET "title" = 'Oat milk' WHERE "id" = ?"#, [milk.lowercased])
-        #expect(try fixture.values("sealedTasks", milk)?["listID"] == .text(groceries.lowercased))
+        // The owner edits the note while it shows no list.
+        try fixture.edit(#"UPDATE "notes" SET "title" = 'Pancakes' WHERE "id" = ?"#, [recipe.lowercased])
+        #expect(try fixture.values("sealedNotes", recipe)?["listID"] == .text(groceries.lowercased))
 
         try bringBack(groceries, on: returner)
-        try fixture.logWrites(to: "sealedTasks")
+        try fixture.logWrites(to: "sealedNotes")
 
         #expect(try fixture.openWaitingRows() == 2)
-        #expect(try fixture.values("tasks", milk)?["listID"] == .text(groceries.lowercased))
-        #expect(try fixture.values("tasks", milk)?["title"] == .text("Oat milk"))
         #expect(try fixture.values("notes", recipe)?["listID"] == .text(groceries.lowercased))
-        #expect(try fixture.writes(to: "sealedTasks").isEmpty)
+        #expect(try fixture.values("notes", recipe)?["title"] == .text("Pancakes"))
+        #expect(try fixture.values("links", link)?["toID"] == .text(groceries.lowercased))
+        #expect(try fixture.writes(to: "sealedNotes").isEmpty)
         #expect(try fixture.waitingRows().isEmpty)
         #expect(try fixture.erasedRows().isEmpty)
     }
@@ -132,6 +135,7 @@ struct MirrorEraseTests {
     func waitsForAnotherReason(erasedOn device: Device) throws {
         try addList(groceries)
         try addTask(milk, in: groceries)
+        try fixture.moveToTrash(SyncedItem("lists", groceries))
         fixture.keys.update(nil)
         try fixture.fromSync("sealedTasks", milk, sealing: ["title": .text("Oat milk"), "isDone": .integer(1)])
 
@@ -147,6 +151,7 @@ struct MirrorEraseTests {
         #expect(
             try fixture.values("tasks", milk) == [
                 "id": .text(milk.lowercased), "listID": .null, "title": .text("Oat milk"), "isDone": .integer(1),
+                "deletedAt": .null,
             ]
         )
         #expect(try fixture.waitingRows().isEmpty)
@@ -210,6 +215,13 @@ struct MirrorEraseTests {
         )
     }
 
+    /// Adds a note that refers to `list`, as the owner does.
+    private func addNote(_ id: UUID, about list: UUID) throws {
+        try fixture.edit(
+            #"INSERT INTO "notes" ("id", "listID", "title") VALUES (?, ?, 'Recipe')"#, [id.lowercased, list.lowercased]
+        )
+    }
+
     /// Brings a task titled "Milk" in `list` from another device.
     private func syncTask(_ id: UUID, in list: UUID) throws {
         try fixture.fromSync("sealedTasks", id, sealing: ["title": .text("Milk")], asIs: ["listID": list.lowercased])
@@ -217,7 +229,9 @@ struct MirrorEraseTests {
 
     private func erase(_ list: UUID, on device: Device) throws {
         switch device {
-        case .thisOne: try fixture.edit(#"DELETE FROM "lists" WHERE "id" = ?"#, [list.lowercased])
+        case .thisOne:
+            try fixture.moveToTrash(SyncedItem("lists", list))
+            try fixture.erase(SyncedItem("lists", list))
         case .another: try fixture.eraseFromSync("sealedLists", list)
         }
     }

@@ -6,13 +6,15 @@ import Testing
 
 @Suite("Checking synced tables against the database")
 struct MirrorSchemaTests {
-    @Test("A schema that follows the rules passes, and gets ten triggers for each synced table")
+    @Test("A schema that follows the rules passes, and gets eleven triggers for each synced table")
     func valid() throws {
         let database = try check(SchemaCase.lists, SchemaCase.tasks, against: SchemaCase.validSQL)
         let triggers = try database.read { db in
             try String.fetchAll(db, sql: #"SELECT "name" FROM "sqlite_temp_schema" WHERE "type" = 'trigger'"#)
         }
-        let onPlaintext = ["keepID", "sealInsert", "sealUpdate", "sealDelete", "openedInsert", "openedUpdate"]
+        let onPlaintext = [
+            "keepID", "refuseDelete", "sealInsert", "sealUpdate", "sealDelete", "openedInsert", "openedUpdate",
+        ]
         let onSealed = ["openInsert", "openUpdate", "erase", "comeBack"]
         let expected = ["lists", "tasks"].flatMap { table in
             onPlaintext.map { "atrium_\(table)_\($0)" }
@@ -45,8 +47,10 @@ struct MirrorSchemaTests {
     @Test("A column may be named like a keyword, in quotes")
     func keywordNames() throws {
         let sql = """
-            CREATE TABLE "lists" ("id" TEXT PRIMARY KEY NOT NULL, "check" TEXT DEFAULT 'CHECK (x)') STRICT;
-            CREATE TABLE "sealedLists" ("id" TEXT PRIMARY KEY NOT NULL, "check" TEXT) STRICT;
+            CREATE TABLE "lists" (
+                "id" TEXT PRIMARY KEY NOT NULL, "check" TEXT DEFAULT 'CHECK (x)', "deletedAt" TEXT
+            ) STRICT;
+            CREATE TABLE "sealedLists" ("id" TEXT PRIMARY KEY NOT NULL, "check" TEXT, "deletedAt" TEXT) STRICT;
             """
         try check(SyncedTable("lists", sealing: ["check"]), against: sql)
     }
@@ -60,6 +64,21 @@ struct MirrorSchemaTests {
             .replacingOccurrences(of: #"REFERENCES "lists"("id")"#, with: spelling)
         #expect(sql != SchemaCase.validSQL)
         try check(SchemaCase.lists, SchemaCase.tasks, against: sql)
+    }
+
+    @Test("A table that doesn't sync may refer to a synced one, if nothing stops the synced row being deleted")
+    func localTables() throws {
+        let sql = """
+            CREATE TABLE "reminders" (
+                "id" INTEGER PRIMARY KEY,
+                "taskID" TEXT NOT NULL REFERENCES "tasks"("id") ON DELETE CASCADE,
+                "afterID" INTEGER REFERENCES "reminders"("id") ON DELETE CASCADE,
+                "soundID" INTEGER REFERENCES "sounds"("id") ON DELETE RESTRICT
+            );
+            CREATE TABLE "sounds" ("id" INTEGER PRIMARY KEY);
+            CREATE TABLE "recentLists" ("listID" TEXT REFERENCES "lists"("id") ON DELETE SET NULL);
+            """
+        try check(SchemaCase.lists, SchemaCase.tasks, against: SchemaCase.validSQL + sql)
     }
 
     @Test("An error names the table and column it's about")
@@ -104,37 +123,43 @@ struct SchemaCase: Sendable, CustomTestStringConvertible {
 
     var testDescription: String { label }
 
-    /// `validSQL` with `original` replaced, described as `lists` and `tasks` unless `tables` says otherwise.
+    /// `validSQL` with `original` replaced or `extra` added, described as `lists` and `tasks` unless `tables` says
+    /// otherwise.
     init(
         _ label: String,
         replacing original: String = "",
         with replacement: String = "",
+        adding extra: String = "",
         tables: [SyncedTable] = [lists, tasks],
         _ error: SyncSchemaError
     ) {
         self.label = label
-        sql = original.isEmpty ? Self.validSQL : Self.validSQL.replacingOccurrences(of: original, with: replacement)
+        let sql = original.isEmpty ? Self.validSQL : Self.validSQL.replacingOccurrences(of: original, with: replacement)
+        self.sql = sql + extra
         self.tables = tables
         self.error = error
     }
 
     /// Lists and their tasks, following every rule. Each case changes one thing.
     static let validSQL = """
-        CREATE TABLE "lists" ("id" TEXT PRIMARY KEY NOT NULL, "title" TEXT NOT NULL DEFAULT '') STRICT;
-        CREATE TABLE "sealedLists" ("id" TEXT PRIMARY KEY NOT NULL, "title" TEXT) STRICT;
+        CREATE TABLE "lists" ("id" TEXT PRIMARY KEY NOT NULL, "deletedAt" TEXT, "title" TEXT NOT NULL DEFAULT '') STRICT;
+        CREATE TABLE "sealedLists" ("id" TEXT PRIMARY KEY NOT NULL, "deletedAt" TEXT, "title" TEXT) STRICT;
         CREATE TABLE "tasks" (
             "id" TEXT PRIMARY KEY NOT NULL,
+            "deletedAt" TEXT,
             "listID" TEXT REFERENCES "lists"("id") ON DELETE SET NULL,
             "isDone" INTEGER NOT NULL DEFAULT 0
         ) STRICT;
+        CREATE INDEX "tasks_listID" ON "tasks"("listID");
         CREATE TABLE "sealedTasks" (
             "id" TEXT PRIMARY KEY NOT NULL,
+            "deletedAt" TEXT,
             "listID" TEXT,
             "isDone" TEXT
         ) STRICT;
         """
     static let lists = SyncedTable("lists", sealing: ["title"])
-    static let tasks = SyncedTable("tasks", sealing: ["isDone"], references: ["listID": "lists"])
+    static let tasks = SyncedTable("tasks", sealing: ["isDone"], belongsTo: ["listID": "lists"])
 
     static let all = badDescriptions + badTables + badColumns + badReferences
 
@@ -152,7 +177,7 @@ struct SchemaCase: Sendable, CustomTestStringConvertible {
         ),
         SchemaCase(
             "a reference name that isn't plain",
-            tables: [lists, SyncedTable("tasks", sealing: ["isDone"], references: ["list ID": "lists"])],
+            tables: [lists, SyncedTable("tasks", sealing: ["isDone"], belongsTo: ["list ID": "lists"])],
             .invalidName("list ID")
         ),
         SchemaCase(
@@ -171,6 +196,11 @@ struct SchemaCase: Sendable, CustomTestStringConvertible {
             .duplicateTable("sealedLists")
         ),
         SchemaCase(
+            "a table named like another's view",
+            tables: [lists, SyncedTable("visibleLists", sealing: ["title"])],
+            .duplicateTable("visibleLists")
+        ),
+        SchemaCase(
             "a column described twice",
             tables: [SyncedTable("lists", sealing: ["title", "Title"])],
             .duplicateColumn(table: "lists", column: "Title")
@@ -182,13 +212,27 @@ struct SchemaCase: Sendable, CustomTestStringConvertible {
         ),
         SchemaCase(
             "a reference that's also a sealed column",
-            tables: [lists, SyncedTable("tasks", sealing: ["listID"], references: ["listID": "lists"])],
+            tables: [lists, SyncedTable("tasks", sealing: ["listID"], belongsTo: ["listID": "lists"])],
             .duplicateColumn(table: "tasks", column: "listID")
         ),
         SchemaCase(
-            "nothing to sync besides the ID",
-            tables: [SyncedTable("lists", sealing: [])],
-            .nothingToSync(table: "lists")
+            "a description that names deletedAt",
+            tables: [SyncedTable("lists", sealing: ["title", "deletedAt"])],
+            .duplicateColumn(table: "lists", column: "deletedAt")
+        ),
+        SchemaCase(
+            "a reference named deletedAt",
+            tables: [lists, SyncedTable("tasks", sealing: ["isDone"], refersTo: ["deletedAt": "lists"])],
+            .duplicateColumn(table: "tasks", column: "deletedAt")
+        ),
+        SchemaCase(
+            "a reference that both belongs and refers",
+            tables: [
+                lists,
+                SyncedTable(
+                    "tasks", sealing: ["isDone"], belongsTo: ["listID": "lists"], refersTo: ["listID": "lists"]),
+            ],
+            .duplicateColumn(table: "tasks", column: "listID")
         ),
         SchemaCase(
             "a child described before its parent",
@@ -197,17 +241,17 @@ struct SchemaCase: Sendable, CustomTestStringConvertible {
         ),
         SchemaCase(
             "a table that refers to itself",
-            tables: [SyncedTable("lists", sealing: ["title"], references: ["parentID": "lists"])],
+            tables: [SyncedTable("lists", sealing: ["title"], belongsTo: ["parentID": "lists"])],
             .parentNotDescribedFirst(table: "lists", column: "parentID", parent: "lists")
         ),
         SchemaCase(
             "a reference that spells its parent in another case",
-            tables: [lists, SyncedTable("tasks", sealing: ["isDone"], references: ["listID": "Lists"])],
+            tables: [lists, SyncedTable("tasks", sealing: ["isDone"], belongsTo: ["listID": "Lists"])],
             .parentNotDescribedFirst(table: "tasks", column: "listID", parent: "Lists")
         ),
         SchemaCase(
             "a reference to a sealed table",
-            tables: [lists, SyncedTable("tasks", sealing: ["isDone"], references: ["listID": "sealedLists"])],
+            tables: [lists, SyncedTable("tasks", sealing: ["isDone"], belongsTo: ["listID": "sealedLists"])],
             .parentNotDescribedFirst(table: "tasks", column: "listID", parent: "sealedLists")
         ),
     ]
@@ -277,9 +321,45 @@ struct SchemaCase: Sendable, CustomTestStringConvertible {
         ),
         SchemaCase(
             "a sealed column that's missing",
-            replacing: #""sealedLists" ("id" TEXT PRIMARY KEY NOT NULL, "title" TEXT)"#,
-            with: #""sealedLists" ("id" TEXT PRIMARY KEY NOT NULL, "name" TEXT)"#,
+            replacing: #""title" TEXT) STRICT;"#,
+            with: #""name" TEXT) STRICT;"#,
             .columnsDontMatch(table: "sealedLists", missing: ["title"], extra: ["name"])
+        ),
+        SchemaCase(
+            "a plaintext table with no deletedAt",
+            replacing: #""deletedAt" TEXT, "title" TEXT NOT NULL"#,
+            with: #""title" TEXT NOT NULL"#,
+            .columnsDontMatch(table: "lists", missing: ["deletedAt"], extra: [])
+        ),
+        SchemaCase(
+            "a sealed table with no deletedAt",
+            replacing: #""deletedAt" TEXT, "title" TEXT) STRICT;"#,
+            with: #""title" TEXT) STRICT;"#,
+            .columnsDontMatch(table: "sealedLists", missing: ["deletedAt"], extra: [])
+        ),
+        SchemaCase(
+            "a plaintext deletedAt that isn't text",
+            replacing: #""deletedAt" TEXT, "title" TEXT NOT NULL"#,
+            with: #""deletedAt" REAL, "title" TEXT NOT NULL"#,
+            .invalidDeletedAt(table: "lists")
+        ),
+        SchemaCase(
+            "a plaintext deletedAt that can't be NULL",
+            replacing: #""deletedAt" TEXT, "title" TEXT NOT NULL"#,
+            with: #""deletedAt" TEXT NOT NULL DEFAULT '', "title" TEXT NOT NULL"#,
+            .invalidDeletedAt(table: "lists")
+        ),
+        SchemaCase(
+            "a plaintext deletedAt with a default",
+            replacing: #""deletedAt" TEXT, "title" TEXT NOT NULL"#,
+            with: #""deletedAt" TEXT DEFAULT CURRENT_TIMESTAMP, "title" TEXT NOT NULL"#,
+            .invalidDeletedAt(table: "lists")
+        ),
+        SchemaCase(
+            "a sealed deletedAt that can't be NULL",
+            replacing: #""deletedAt" TEXT, "title" TEXT) STRICT;"#,
+            with: #""deletedAt" TEXT NOT NULL, "title" TEXT) STRICT;"#,
+            .invalidSealedColumn(table: "sealedLists", column: "deletedAt")
         ),
         SchemaCase(
             "a generated column",
@@ -295,14 +375,18 @@ struct SchemaCase: Sendable, CustomTestStringConvertible {
         ),
         SchemaCase(
             "a primary key on another column",
-            replacing: #""sealedLists" ("id" TEXT PRIMARY KEY NOT NULL, "title" TEXT)"#,
-            with: #""sealedLists" ("id" TEXT NOT NULL, "title" TEXT PRIMARY KEY)"#,
+            replacing: #""sealedLists" ("id" TEXT PRIMARY KEY NOT NULL, "deletedAt" TEXT, "title" TEXT)"#,
+            with: #""sealedLists" ("id" TEXT NOT NULL, "deletedAt" TEXT, "title" TEXT PRIMARY KEY)"#,
             .invalidPrimaryKey(table: "sealedLists")
         ),
         SchemaCase(
             "a primary key of two columns",
-            replacing: #""lists" ("id" TEXT PRIMARY KEY NOT NULL, "title" TEXT NOT NULL DEFAULT '')"#,
-            with: #""lists" ("id" TEXT NOT NULL, "title" TEXT NOT NULL DEFAULT '', PRIMARY KEY ("id", "title"))"#,
+            replacing: #""lists" ("id" TEXT PRIMARY KEY NOT NULL, "deletedAt" TEXT, "title" TEXT NOT NULL DEFAULT '')"#,
+            with: """
+                "lists" (
+                    "id" TEXT NOT NULL, "deletedAt" TEXT, "title" TEXT NOT NULL DEFAULT '', PRIMARY KEY ("id", "title")
+                )
+                """,
             .invalidPrimaryKey(table: "lists")
         ),
         SchemaCase(
@@ -356,6 +440,23 @@ struct SchemaCase: Sendable, CustomTestStringConvertible {
     ]
 
     static let badReferences = [
+        SchemaCase(
+            "a reference with no index",
+            replacing: #"CREATE INDEX "tasks_listID" ON "tasks"("listID");"#,
+            .unindexedReference(table: "tasks", column: "listID")
+        ),
+        SchemaCase(
+            "a reference that comes second in its index",
+            replacing: #"ON "tasks"("listID")"#,
+            with: #"ON "tasks"("isDone", "listID")"#,
+            .unindexedReference(table: "tasks", column: "listID")
+        ),
+        SchemaCase(
+            "a reference whose index leaves out some rows",
+            replacing: #"ON "tasks"("listID")"#,
+            with: #"ON "tasks"("listID") WHERE "isDone" = 0"#,
+            .unindexedReference(table: "tasks", column: "listID")
+        ),
         SchemaCase(
             "a reference that isn't text",
             replacing: #""listID" TEXT REFERENCES"#,
@@ -433,6 +534,31 @@ struct SchemaCase: Sendable, CustomTestStringConvertible {
             replacing: #""isDone" TEXT"#,
             with: #""isDone" TEXT REFERENCES "lists"("id")"#,
             .sealedForeignKey(table: "sealedTasks", column: "isDone")
+        ),
+        SchemaCase(
+            "a table that doesn't sync, whose foreign key stops a synced row being deleted",
+            adding: #"CREATE TABLE "reminders" ("taskID" TEXT REFERENCES "Tasks"("id"));"#,
+            .blockingForeignKey(table: "reminders", column: "taskID")
+        ),
+        SchemaCase(
+            "a table that doesn't sync, whose foreign key clears a column that can't be NULL",
+            adding: #"CREATE TABLE "reminders" ("taskID" TEXT NOT NULL REFERENCES "tasks"("id") ON DELETE SET NULL);"#,
+            .blockingForeignKey(table: "reminders", column: "taskID")
+        ),
+        SchemaCase(
+            "a table that doesn't sync, whose foreign key stops a sealed row being deleted",
+            adding: #"CREATE TABLE "uploads" ("taskID" TEXT REFERENCES "sealedTasks"("id") ON DELETE RESTRICT);"#,
+            .blockingForeignKey(table: "uploads", column: "taskID")
+        ),
+        SchemaCase(
+            "a foreign key that stops a row being deleted along with a synced one",
+            adding: """
+                CREATE TABLE "sounds" ("reminderID" INTEGER REFERENCES "reminders"("id"));
+                CREATE TABLE "reminders" (
+                    "id" INTEGER PRIMARY KEY, "taskID" TEXT REFERENCES "tasks"("id") ON DELETE CASCADE
+                );
+                """,
+            .blockingForeignKey(table: "sounds", column: "reminderID")
         ),
     ]
 }

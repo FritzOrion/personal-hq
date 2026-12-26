@@ -33,7 +33,7 @@ struct MirrorEditTests {
             plaintext == [
                 "id": .text(note.lowercased), "listID": .text(list.lowercased), "title": .text("Hello"),
                 "body": .null, "isPinned": .integer(1), "score": .real(2.5), "thumbnail": .blob(Data([0, 0xFF])),
-                "color": .text("blue"), "extra": .integer(42),
+                "color": .text("blue"), "extra": .integer(42), "deletedAt": .null,
             ]
         )
         #expect(try fixture.opened("sealedNotes", note) == plaintext)
@@ -107,38 +107,28 @@ struct MirrorEditTests {
         #expect(try fixture.values("sealedTasks", task) == expected)
     }
 
-    @Test("Deleting a row deletes its sealed copy, and no other")
-    func delete() throws {
-        let milk = UUID()
-        let bread = UUID()
-        let addTask = #"INSERT INTO "tasks" ("id", "listID") VALUES (?, ?)"#
-        try fixture.edit(addTask, [milk.lowercased, list.lowercased])
-        try fixture.edit(addTask, [bread.lowercased, list.lowercased])
-
-        try fixture.edit(#"DELETE FROM "tasks" WHERE "id" = ?"#, [milk.lowercased])
-        #expect(try fixture.values("sealedTasks", milk) == nil)
-        #expect(try fixture.values("sealedTasks", bread) != nil)
-    }
-
-    @Test("Without the key, adding or changing a row fails and saves nothing, but deleting works")
+    @Test("Without the key, adding or changing a row fails and saves nothing, but emptying the trash works")
     func withoutKey() throws {
+        let errands = UUID()
+        try fixture.edit(#"INSERT INTO "lists" ("id", "title") VALUES (?, 'Errands')"#, [errands.lowercased])
+        try fixture.moveToTrash(SyncedItem("lists", errands))
         fixture.keys.update(nil)
 
         let insertError = #expect(throws: DatabaseError.self) {
-            try fixture.edit(#"INSERT INTO "lists" ("title") VALUES ('Errands')"#)
+            try fixture.edit(#"INSERT INTO "lists" ("title") VALUES ('Recipes')"#)
         }
         let updateError = #expect(throws: DatabaseError.self) {
             try fixture.edit(#"UPDATE "lists" SET "title" = 'Food'"#)
         }
         #expect(insertError?.message == KeyUnavailableError().description)
         #expect(updateError?.message == KeyUnavailableError().description)
-        #expect(try fixture.count("lists") == 1)
-        #expect(try fixture.count("sealedLists") == 1)
+        #expect(try fixture.count("lists") == 2)
+        #expect(try fixture.count("sealedLists") == 2)
         #expect(try fixture.values("lists", list)?["title"] == .text("Groceries"))
 
-        try fixture.edit(#"DELETE FROM "lists""#)
-        #expect(try fixture.count("lists") == 0)
-        #expect(try fixture.count("sealedLists") == 0)
+        try fixture.erase(SyncedItem("lists", errands))
+        #expect(try fixture.count("lists") == 1)
+        #expect(try fixture.count("sealedLists") == 1)
     }
 
     @Test("A row's ID can't change")
@@ -159,7 +149,10 @@ struct MirrorEditTests {
         }
         let id = try #require(ids.first.flatMap(UUID.init(uuidString:)))
         #expect(ids == [id.lowercased])
-        #expect(try fixture.opened("sealedLists", id) == ["id": .text(id.lowercased), "title": .text("Errands")])
+        #expect(
+            try fixture.opened("sealedLists", id)
+                == ["id": .text(id.lowercased), "title": .text("Errands"), "deletedAt": .null]
+        )
     }
 
     @Test("A row the owner adds over a sealed copy that's waiting replaces it, which stops waiting")

@@ -6,12 +6,10 @@ public enum SyncSchemaError: Error, Equatable, Sendable, CustomStringConvertible
     /// A table or column name that isn't plain: ASCII letters, digits and underscores, not starting with a
     /// digit.
     case invalidName(String)
-    /// Two descriptions of the same table.
+    /// Two descriptions of the same table, or one named like another's sealed table or view.
     case duplicateTable(String)
-    /// A column described twice, or `id` described as a sealed column or a reference.
+    /// A column described twice, or a description that names `id` or `deletedAt`, which every synced table has.
     case duplicateColumn(table: String, column: String)
-    /// A description with no column besides `id`.
-    case nothingToSync(table: String)
     /// A reference to a table that isn't described, by that exact name, before this one. Rows open one table
     /// at a time, in the order of the descriptions, and a row opens after its parent. So parents come first,
     /// and a table can't refer to itself.
@@ -25,7 +23,7 @@ public enum SyncSchemaError: Error, Equatable, Sendable, CustomStringConvertible
     /// `CHECK` that each device's edits kept. Saving it would fail, and block the changes that came with it.
     /// Check values in Swift instead.
     case checkConstraint(table: String)
-    /// The table's columns aren't exactly `id`, the references and the sealed columns.
+    /// The table's columns aren't exactly `id`, the references and the sealed columns, `deletedAt` among them.
     case columnsDontMatch(table: String, missing: [String], extra: [String])
     /// The primary key isn't the `id` column alone, as text.
     case invalidPrimaryKey(table: String)
@@ -35,6 +33,9 @@ public enum SyncSchemaError: Error, Equatable, Sendable, CustomStringConvertible
     /// A plaintext column whose default isn't a value the column takes, such as text in an `INTEGER` column,
     /// or NULL in a `NOT NULL` one. A synced row with no value for the column takes the default.
     case defaultDoesntFit(table: String, column: String)
+    /// A plaintext `deletedAt` that isn't text that can be NULL, with no default. A new item would start in the
+    /// trash, or couldn't leave it.
+    case invalidDeletedAt(table: String)
     /// A column in the sealed table that isn't text that can be NULL, with no default.
     case invalidSealedColumn(table: String, column: String)
     /// A foreign key in a sealed table. An item can arrive before the list it belongs to, or after that list
@@ -43,13 +44,21 @@ public enum SyncSchemaError: Error, Equatable, Sendable, CustomStringConvertible
     /// A plaintext reference that isn't text that can be NULL, with no default and one foreign key, to its
     /// parent's `id`, that clears it when the parent is deleted (`ON DELETE SET NULL`).
     case invalidReference(table: String, column: String)
+    /// A plaintext reference that no index starts with, so erasing an item would read this whole table.
+    case unindexedReference(table: String, column: String)
     /// A foreign key on a plaintext column that isn't a described reference.
     case undescribedForeignKey(table: String, column: String)
+    /// A foreign key in a table that doesn't sync, which can stop a synced row from being deleted. When another
+    /// device erased the item, saving that would fail, and block the changes that came with it. The key needs
+    /// `ON DELETE CASCADE`, or `ON DELETE SET NULL` on a column that can be NULL.
+    case blockingForeignKey(table: String, column: String)
     /// A uniqueness constraint other than the primary key. Synced rows merge field by field, so nothing can
     /// keep a value unique.
     case uniquenessConstraint(table: String)
     /// A sealed table that no description covers, so nothing would keep it in step.
     case undescribedSealedTable(String)
+    /// An item in a table that no description covers (`SyncedItem`), so it has no trash.
+    case undescribedTable(String)
 
     public var description: String {
         switch self {
@@ -58,9 +67,7 @@ public enum SyncSchemaError: Error, Equatable, Sendable, CustomStringConvertible
         case .duplicateTable(let table):
             "\(table) is described twice"
         case .duplicateColumn(let table, let column):
-            "\(table).\(column) is described twice, or is the ID"
-        case .nothingToSync(let table):
-            "\(table) has no column to sync besides its ID"
+            "\(table).\(column) is described twice, or is a column every synced table has"
         case .parentNotDescribedFirst(let table, let column, let parent):
             "\(table).\(column) refers to \(parent), which isn't described before it"
         case .missingTable(let table):
@@ -77,18 +84,26 @@ public enum SyncSchemaError: Error, Equatable, Sendable, CustomStringConvertible
             "\(table).\(column) is NOT NULL with no default"
         case .defaultDoesntFit(let table, let column):
             "\(table).\(column)'s default isn't a value the column takes"
+        case .invalidDeletedAt(let table):
+            "\(table).deletedAt isn't text that can be NULL, with no default"
         case .invalidSealedColumn(let table, let column):
             "\(table).\(column) isn't text that can be NULL, with no default"
         case .sealedForeignKey(let table, let column):
             "\(table).\(column) has a foreign key, and a sealed table can't have one"
         case .invalidReference(let table, let column):
             "\(table).\(column) isn't an optional text reference to its parent's ID, cleared when the parent is deleted"
+        case .unindexedReference(let table, let column):
+            "\(table).\(column) is a reference with no index"
         case .undescribedForeignKey(let table, let column):
             "\(table).\(column) has a foreign key but isn't a described reference"
+        case .blockingForeignKey(let table, let column):
+            "\(table).\(column) has a foreign key that can stop a synced row from being deleted"
         case .uniquenessConstraint(let table):
             "\(table) has a uniqueness constraint besides its primary key"
         case .undescribedSealedTable(let table):
             "\(table) isn't covered by any synced table's description"
+        case .undescribedTable(let table):
+            "\(table) isn't a synced table"
         }
     }
 }

@@ -105,6 +105,36 @@ final class AtriumDatabaseTests {
         }
     }
 
+    @Test("A view that an older Atrium made is replaced, and one that's up to date is left alone")
+    func updatesViews() throws {
+        let keys = SealingKeys(Keyring(current: .generate()))
+        let list = UUID()
+        var old = MirrorFixture.mirror.tables
+        old[1] = SyncedTable("tasks", sealing: ["title", "isDone"], refersTo: ["listID": "lists"])
+        let oldDatabase = try openLive(keys: keys, migrator: MirrorFixture.migrator, mirror: SealedMirror(old))
+        try oldDatabase.write { db in
+            try db.execute(sql: #"INSERT INTO "lists" ("id") VALUES (?)"#, arguments: [list.lowercased])
+            try db.execute(sql: #"INSERT INTO "tasks" ("listID") VALUES (?)"#, arguments: [list.lowercased])
+            try SealedMirror(old).moveToTrash([SyncedItem("lists", list)], in: db)
+        }
+        #expect(try oldDatabase.read { try Row.fetchAll($0, sql: #"SELECT * FROM "visibleTasks""#) }.count == 1)
+
+        // The new version says that a task belongs to its list, and gives tasks a color.
+        var new = MirrorFixture.mirror.tables
+        new[1] = SyncedTable("tasks", sealing: ["title", "isDone", "color"], belongsTo: ["listID": "lists"])
+        var migrator = MirrorFixture.migrator
+        migrator.registerMigration("Add colors") { db in
+            try db.execute(sql: #"ALTER TABLE "tasks" ADD COLUMN "color" TEXT"#)
+            try db.execute(sql: #"ALTER TABLE "sealedTasks" ADD COLUMN "color" TEXT"#)
+        }
+        let newDatabase = try openLive(keys: keys, migrator: migrator, mirror: SealedMirror(new))
+        #expect(try newDatabase.read { try Row.fetchAll($0, sql: #"SELECT "color" FROM "visibleTasks""#) }.isEmpty)
+
+        let version = try newDatabase.read { try Int.fetchOne($0, sql: "PRAGMA schema_version") }
+        let reopened = try openLive(keys: keys, migrator: migrator, mirror: SealedMirror(new))
+        #expect(try reopened.read { try Int.fetchOne($0, sql: "PRAGMA schema_version") } == version)
+    }
+
     @Test("Every connection can seal and open, and sees a key that arrives later")
     func everyConnection() async throws {
         let keys = SealingKeys()
