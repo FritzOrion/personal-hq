@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atrium · Settings › Sync · mockup</title>
+<style>
+:root { color-scheme: light dark; }
+* { box-sizing: border-box; }
+p, h1, h2, h3, figure { margin: 0; }
+
+/* ---------- Page (follows the viewer's theme; no page background) ---------- */
+.page { display: grid; gap: 34px; font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, system-ui, sans-serif); color: var(--foreground, CanvasText); }
+.section { display: grid; gap: 14px; }
+.section > h2 { font-size: 15px; font-weight: 650; }
+.section > p { font-size: 13.5px; line-height: 1.55; color: var(--muted-foreground, GrayText); margin-top: -8px; max-width: 640px; }
+.row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 26px 18px; }
+@media (max-width: 560px) { .row { grid-template-columns: 1fr; } }
+figure { display: grid; gap: 12px; justify-items: center; align-content: start; }
+figcaption { font-size: 13px; line-height: 1.5; color: var(--muted-foreground, GrayText); max-width: 330px; }
+figcaption b { color: var(--foreground, CanvasText); font-weight: 600; }
+.wide figcaption { max-width: 640px; }
+
+/* Each screen is drawn at its real width and scaled to fit its column. */
+.fit { position: relative; width: 100%; max-width: 330px; aspect-ratio: 390 / 740; }
+.fit.mac { max-width: 680px; aspect-ratio: 680 / 590; }
+.fit.strip { aspect-ratio: 390 / 142; }
+.fit > * { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+
+/* ---------- Atrium, as its settings look today (EncryptionSnapshotTests) ---------- */
+.atrium {
+  --text: #F5F5F7; --text-2: rgba(245,245,247,.68); --hair: rgba(255,255,255,.12);
+  --card: #1C1C1E; --accent: #B9CAFF; --ok: #4ADE80; --warn: #FBBF24; --bad: #FF8A80; --info: #93AEFF;
+  --ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", system-ui, sans-serif;
+  font-family: var(--ui); color: var(--text); -webkit-font-smoothing: antialiased; }
+.phone { width: 390px; height: 740px; border-radius: 48px; overflow: hidden; background: #000; border: 1px solid rgba(140,140,150,.45); }
+.bar { height: 54px; display: flex; align-items: center; justify-content: space-between; padding: 8px 32px 0 38px; font: 600 16px var(--ui); position: relative; }
+.island { position: absolute; left: 50%; top: 11px; width: 116px; height: 33px; margin-left: -58px; border-radius: 20px; background: #111; }
+.battery { width: 26px; height: 12px; border-radius: 4px; border: 1.5px solid rgba(255,255,255,.55); padding: 1.5px; }
+.battery i { display: block; height: 100%; width: 75%; border-radius: 1.5px; background: var(--text); }
+.screen { padding: 6px 16px 24px; }
+.back { display: flex; align-items: center; gap: 3px; height: 40px; margin-left: -4px; font-size: 17px; color: var(--accent); }
+.back .ic { width: 21px; height: 21px; stroke-width: 2.2; }
+.screen h1 { font: 700 33px/40px var(--ui); letter-spacing: -.01em; margin: 2px 0 12px; }
+.ic { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+.card { background: var(--card); border-radius: 24px; padding: 0 20px; }
+.card + .card, .foot + .card, .label + .card { margin-top: 24px; }
+.label { margin: 24px 20px 8px; font: 600 15px/20px var(--ui); color: var(--text-2); }
+.label + .card { margin-top: 0; }
+.foot { margin: 9px 20px 0; font-size: 13px; line-height: 17.5px; color: var(--text-2); }
+
+.summary { display: flex; gap: 14px; padding: 17px 20px; }
+.glyph { width: 36px; height: 36px; border-radius: 11px; flex: none; display: grid; place-items: center; color: var(--accent);
+  background: rgba(147,174,255,.16); border: 1px solid rgba(147,174,255,.30); }
+.summary h2 { font: 600 17px/22px var(--ui); display: flex; align-items: center; flex-wrap: wrap; gap: 4px 9px; }
+.state { display: inline-flex; align-items: center; gap: 6px; font: 400 16px/22px var(--ui); }
+.dot { width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; background: var(--ok); color: #0A0B10; flex: none; }
+.dot .ic { width: 11px; height: 11px; stroke-width: 3.2; }
+.tri { color: var(--warn); width: 19px; height: 19px; stroke-width: 2; }
+.summary p { margin-top: 4px; font-size: 15.5px; line-height: 21px; color: var(--text-2); }
+
+.cell { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 0; font-size: 17px; line-height: 22px; }
+.cell + .cell { border-top: 1px solid var(--hair); }
+.cell .value { margin-left: auto; color: var(--text-2); text-align: right; }
+.cell .chev { width: 17px; height: 17px; color: var(--text-2); stroke-width: 2.2; margin-right: -4px; }
+.cell > .chev:not(.value + .chev) { margin-left: auto; }
+.cell .lead { color: var(--accent); width: 22px; height: 22px; }
+.act { color: var(--accent); }
+.red { color: var(--bad); }
+
+/* Kept text */
+.kept { display: grid; gap: 3px; padding: 13px 0; }
+.kept + .kept { border-top: 1px solid var(--hair); }
+.kept b { font: 600 16.5px/22px var(--ui); display: flex; align-items: center; gap: 8px; }
+.kept b .chev { margin-left: auto; width: 17px; height: 17px; color: var(--text-2); stroke-width: 2.2; margin-right: -4px; }
+.kept p { font-size: 15px; line-height: 20px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.kept small { font-size: 13.5px; line-height: 18px; color: var(--text-2); }
+.text { padding: 15px 0; font-size: 16.5px; line-height: 23px; }
+.when { font-weight: 400; }
+
+/* Today */
+.today { background: radial-gradient(60% 40% at 8% 0%, #10213A, transparent 75%), radial-gradient(52% 40% at 96% 4%, #0B232C, transparent 75%), radial-gradient(70% 45% at 80% 100%, #141833, transparent 78%), #07080C; }
+.today h1 { display: flex; align-items: baseline; justify-content: space-between; margin: 6px 4px 14px; }
+.today h1 span { font: 400 15px var(--ui); letter-spacing: 0; color: var(--text-2); }
+.notice { display: flex; align-items: flex-start; gap: 12px; padding: 15px 15px 15px 16px; border-radius: 20px; background: rgba(255,255,255,.075); border: 1px solid rgba(255,255,255,.09); }
+.notice + .notice { margin-top: 12px; }
+.notice > .ic { width: 22px; height: 22px; margin-top: 0; }
+.notice b { display: block; font: 600 16.5px/22px var(--ui); }
+.notice p { font-size: 15px; line-height: 20.5px; color: var(--text-2); margin-top: 1px; }
+.pill { align-self: center; flex: none; padding: 5px 11px; border-radius: 999px; font: 600 15px/20px var(--ui); background: rgba(255,255,255,.10); border: 1px solid rgba(255,255,255,.10); }
+.or { margin: 14px 4px 10px; font-size: 13.5px; color: var(--text-2); }
+
+.piece { width: 390px; height: 142px; padding: 10px 16px; border-radius: 30px; background: #000; border: 1px solid rgba(140,140,150,.45); }
+.spin { width: 17px; height: 17px; color: var(--accent); stroke-width: 2.2; }
+.link { color: var(--accent); }
+
+/* Mac */
+.window { width: 680px; height: 590px; border-radius: 13px; overflow: hidden; background: #1E1E21; border: 1px solid rgba(140,140,150,.45); }
+.title { height: 34px; display: grid; place-items: center; position: relative; font: 600 13px var(--ui); }
+.lights { position: absolute; left: 13px; top: 11px; display: flex; gap: 8px; }
+.lights i { width: 12px; height: 12px; border-radius: 50%; background: #55555A; } .lights i:first-child { background: #FF5F57; }
+.tabs { display: flex; justify-content: center; gap: 4px; padding: 2px 0 9px; border-bottom: 1px solid rgba(255,255,255,.09); }
+.tabs span { display: grid; justify-items: center; gap: 3px; min-width: 76px; padding: 6px 8px; border-radius: 8px; font: 400 11.5px var(--ui); color: var(--text-2); }
+.tabs .is-on { background: rgba(255,255,255,.10); color: var(--accent); }
+.tabs .ic { width: 21px; height: 21px; }
+.window .body { padding: 18px 62px; }
+.window .card { background: rgba(255,255,255,.055); border-radius: 11px; padding: 0 14px; }
+.window .card + .card, .window .foot + .card { margin-top: 15px; }
+.window .summary { padding: 13px 14px; gap: 12px; }
+.window .summary h2 { font-size: 14px; line-height: 19px; } .window .state { font-size: 13px; line-height: 19px; }
+.window .summary p { font-size: 13px; line-height: 18px; margin-top: 2px; }
+.window .dot { width: 14px; height: 14px; } .window .dot .ic { width: 10px; height: 10px; }
+.window .cell { min-height: 37px; padding: 5px 0; font-size: 13px; line-height: 18px; }
+.window .label { margin: 16px 14px 6px; font-size: 13px; }
+.window .foot { margin: 7px 14px 0; font-size: 11.5px; line-height: 16px; }
+.window .kept { grid-template-columns: 1fr auto; column-gap: 14px; padding: 10px 0; gap: 1px 14px; align-items: center; }
+.window .kept b { font-size: 13px; line-height: 18px; } .window .kept p { font-size: 13px; line-height: 18px; -webkit-line-clamp: 1; } .window .kept small { font-size: 11.5px; line-height: 16px; }
+.window .btns { grid-row: 1 / span 3; grid-column: 2; display: flex; gap: 7px; }
+.window .btn { padding: 3px 11px; border-radius: 7px; font: 400 13px/18px var(--ui); background: rgba(255,255,255,.12); }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-sync" viewBox="0 0 24 24"><path d="M19.5 11A7.6 7.6 0 0 0 5.8 7.6L4 9.6M4.5 13a7.6 7.6 0 0 0 13.7 3.4l1.8-2"/><path d="M4 5.2v4.4h4.4M20 18.8v-4.4h-4.4"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 4.5 21 19.5H3z"/><path d="M12 10v4.2M12 17h.01"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="M15 5.5 8.5 12l6.5 6.5"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="M9.5 6l6 6-6 6"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2"/><path d="M12 7.4V12l3 2"/></symbol>
+  <symbol id="i-text" viewBox="0 0 24 24"><rect x="4.5" y="4" width="15" height="16" rx="3"/><path d="M8.5 9h7M8.5 12.5h7M8.5 16h4"/></symbol>
+  <symbol id="i-hand" viewBox="0 0 24 24"><path d="M12 3.5 19 6v5.5c0 4.3-2.9 7.4-7 9-4.1-1.6-7-4.7-7-9V6z"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2.2"/><path d="M8.5 11V8a3.5 3.5 0 0 1 7 0v3"/></symbol>
+  <symbol id="i-paint" viewBox="0 0 24 24"><path d="M12 4a8 8 0 1 0 0 16c1.4 0 1.9-.9 1.5-2-.5-1.4.3-2.5 1.8-2.5H17a3 3 0 0 0 3-3C20 7.5 16.4 4 12 4z"/><path d="M8 11.5h.01M11 8h.01M15.2 9h.01"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2"/><path d="M12 11v5M12 8h.01"/></symbol>
+</svg>
+
+<div class="page">
+  <section class="section">
+    <h2>When all is well</h2>
+    <p>Sync runs on its own, so you should rarely need this screen. Everything shown here is made up.</p>
+    <div class="row">
+      <figure>
+        <div class="fit"><div class="phone atrium">
+          <div class="bar"><span>9:41</span><i class="island"></i><span class="battery"><i></i></span></div>
+          <div class="screen">
+            <div class="back"><svg class="ic"><use href="#i-left"/></svg>Settings</div>
+            <h1>Sync</h1>
+            <div class="card summary">
+              <span class="glyph"><svg class="ic"><use href="#i-sync"/></svg></span>
+              <div><h2>Sync <span class="state"><span class="dot"><svg class="ic"><use href="#i-check"/></svg></span>Up to date</span></h2>
+              <p>While Atrium is open, your changes go to your other devices on their own.</p></div>
+            </div>
+            <div class="card">
+              <div class="cell"><span>Last synced</span><span class="value">Just now</span></div>
+              <div class="cell"><span>Waiting to be sent</span><span class="value">Nothing</span></div>
+              <div class="cell act"><span>Sync now</span></div>
+            </div>
+            <div class="card">
+              <div class="cell"><span>Kept text</span><span class="value">2</span><svg class="ic chev"><use href="#i-right"/></svg></div>
+            </div>
+            <p class="foot">If you change the same text on two devices while they're apart, the later edit shows. The other text is kept here, so nothing you wrote is lost.</p>
+          </div>
+        </div></div>
+        <figcaption><b>1. Settings › Sync.</b> When it last synced and what's still waiting. Your devices and the last backup join this screen in later steps.</figcaption>
+      </figure>
+
+      <figure>
+        <div class="fit"><div class="phone atrium">
+          <div class="bar"><span>9:41</span><i class="island"></i><span class="battery"><i></i></span></div>
+          <div class="screen">
+            <div class="back"><svg class="ic"><use href="#i-left"/></svg>Settings</div>
+            <h1>Sync</h1>
+            <div class="card summary">
+              <span class="glyph"><svg class="ic"><use href="#i-sync"/></svg></span>
+              <div><h2>Sync <span class="state"><svg class="ic tri"><use href="#i-warn"/></svg>Can't connect</span></h2>
+              <p>You can keep working. Your changes are saved on this iPhone, and Atrium keeps trying to send them.</p></div>
+            </div>
+            <div class="card">
+              <div class="cell"><span>Last synced</span><span class="value">Today at 8:02 AM</span></div>
+              <div class="cell"><span>Waiting to be sent</span><span class="value">3 changes</span></div>
+              <div class="cell act"><span>Try now</span></div>
+            </div>
+            <div class="card">
+              <div class="cell"><span>Kept text</span><span class="value">None</span></div>
+            </div>
+            <p class="foot">If you change the same text on two devices while they're apart, the later edit shows. The other text is kept here, so nothing you wrote is lost.</p>
+          </div>
+        </div></div>
+        <figcaption><b>2. No connection.</b> The same screen in airplane mode, or while the service is down. Today shows nothing about it, because it sorts itself out.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>Text that Atrium kept for you</h2>
+    <p>You edited a note on the iPhone with no signal, then edited it on the Mac. The Mac's edit was later, so it shows everywhere.</p>
+    <div class="row">
+      <figure>
+        <div class="fit"><div class="phone atrium">
+          <div class="bar"><span>9:41</span><i class="island"></i><span class="battery"><i></i></span></div>
+          <div class="screen">
+            <div class="back"><svg class="ic"><use href="#i-left"/></svg>Sync</div>
+            <h1>Kept text</h1>
+            <div class="card">
+              <div class="kept"><b>Cabin weekend<svg class="ic chev"><use href="#i-right"/></svg></b>
+                <p>Bring the blue lantern, two sleeping bags and the board game with the missing dice.</p>
+                <small>Note · Written Mar 2 at 6:15 PM</small></div>
+              <div class="kept"><b>Water the fern<svg class="ic chev"><use href="#i-right"/></svg></b>
+                <p>Water the fern and the basil</p>
+                <small>Task title · Written Feb 26 at 7:40 AM</small></div>
+            </div>
+            <p class="foot">Text stays here until you remove it. If you erase its item from the trash, it goes 30 days later.</p>
+          </div>
+        </div></div>
+        <figcaption><b>3. The list.</b> Each one shows the item it came from, how it starts, and when you wrote it.</figcaption>
+      </figure>
+
+      <figure>
+        <div class="fit"><div class="phone atrium">
+          <div class="bar"><span>9:41</span><i class="island"></i><span class="battery"><i></i></span></div>
+          <div class="screen">
+            <div class="back"><svg class="ic"><use href="#i-left"/></svg>Kept text</div>
+            <h1>Cabin weekend</h1>
+            <p class="label" style="margin-top: 4px">Kept <span class="when">· Mar 2 at 6:15 PM</span></p>
+            <div class="card">
+              <p class="text">Bring the blue lantern, two sleeping bags and the board game with the missing dice.</p>
+              <div class="cell act" style="border-top: 1px solid var(--hair)"><span>Copy</span></div>
+              <div class="cell red"><span>Remove</span></div>
+            </div>
+            <p class="label">In the note now <span class="when">· Mar 2 at 8:30 PM</span></p>
+            <div class="card">
+              <p class="text">Bring the blue lantern and firewood. Leave by nine to miss the traffic.</p>
+            </div>
+          </div>
+        </div></div>
+        <figcaption><b>4. One of them.</b> Both texts together, so you can see what's missing. Copy what you want back into the note. Remove asks first, because it can't be undone.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>When something needs you</h2>
+    <p>These two can't fix themselves, so Today shows a notice too.</p>
+    <div class="row">
+      <figure>
+        <div class="fit"><div class="phone atrium">
+          <div class="bar"><span>9:41</span><i class="island"></i><span class="battery"><i></i></span></div>
+          <div class="screen">
+            <div class="back"><svg class="ic"><use href="#i-left"/></svg>Settings</div>
+            <h1>Sync</h1>
+            <div class="card summary">
+              <span class="glyph"><svg class="ic"><use href="#i-sync"/></svg></span>
+              <div><h2>Sync <span class="state"><svg class="ic tri"><use href="#i-warn"/></svg>Paused</span></h2>
+              <p>This iPhone's clock is 14 minutes ahead. The later edit wins, so a wrong clock could make an old edit win.</p></div>
+            </div>
+            <div class="card">
+              <div class="cell"><span>Last synced</span><span class="value">Yesterday at 9:20 PM</span></div>
+              <div class="cell"><span>Waiting to be sent</span><span class="value">5 changes</span></div>
+              <div class="cell act"><span>Check the clock again</span></div>
+            </div>
+            <p class="foot">In the Settings app, go to General › Date &amp; Time and turn on Set Automatically. Sync starts again by itself. Your changes stay on this iPhone until then.</p>
+          </div>
+        </div></div>
+        <figcaption><b>5. The clock is wrong</b> by more than 10 minutes. It says which way, by how much, and where to fix it.</figcaption>
+      </figure>
+
+      <figure>
+        <div class="fit"><div class="phone atrium">
+          <div class="bar"><span>9:41</span><i class="island"></i><span class="battery"><i></i></span></div>
+          <div class="screen">
+            <div class="back"><svg class="ic"><use href="#i-left"/></svg>Settings</div>
+            <h1>Sync</h1>
+            <div class="card summary">
+              <span class="glyph"><svg class="ic"><use href="#i-sync"/></svg></span>
+              <div><h2>Sync <span class="state"><svg class="ic tri"><use href="#i-warn"/></svg>Change refused</span></h2>
+              <p>The sync service sent a change that wasn't signed with your key. Atrium refused it, so your data is as you left it.</p></div>
+            </div>
+            <div class="card">
+              <div class="cell"><span>Refused</span><span class="value">1 change, today at 7:31 AM</span></div>
+              <div class="cell"><span>Last synced</span><span class="value">Just now</span></div>
+              <div class="cell act"><span>OK, I've seen it</span></div>
+            </div>
+            <p class="foot">Someone may have got into your Cloudflare account. Change its password, and check who can sign in to it. They can't read what you wrote.</p>
+          </div>
+        </div></div>
+        <figcaption><b>6. Something you didn't write.</b> You should never see this one. If you do, it says what's safe and what to do.</figcaption>
+      </figure>
+    </div>
+    <p style="margin-top: 6px">Two more things the top card can say. The rest of the screen stays the same.</p>
+    <div class="row">
+      <figure>
+        <div class="fit strip"><div class="piece atrium">
+          <div class="card summary">
+            <span class="glyph"><svg class="ic"><use href="#i-sync"/></svg></span>
+            <div><h2>Sync <span class="state"><svg class="ic spin"><use href="#i-sync"/></svg>Sending</span></h2>
+            <p>Sending 40 changes. You can keep working or close Atrium.</p></div>
+          </div>
+        </div></div>
+        <figcaption><b>While it catches up,</b> such as after a day in airplane mode.</figcaption>
+      </figure>
+      <figure>
+        <div class="fit strip"><div class="piece atrium">
+          <div class="card summary">
+            <span class="glyph"><svg class="ic"><use href="#i-sync"/></svg></span>
+            <div><h2>Sync <span class="state"><svg class="ic tri"><use href="#i-warn"/></svg>Waiting for your key</span></h2>
+            <p>Sync starts once this iPhone has your key. <span class="link">Open Encryption</span></p></div>
+          </div>
+        </div></div>
+        <figcaption><b>On a new device</b> whose key hasn't arrived yet. Today already has a notice for this.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>On Today, and on the Mac</h2>
+    <div class="row">
+      <figure>
+        <div class="fit"><div class="phone atrium today">
+          <div class="bar"><span>9:41</span><i class="island"></i><span class="battery"><i></i></span></div>
+          <div class="screen">
+            <h1>Today <span>Wed, Mar 3</span></h1>
+            <div class="notice"><svg class="ic" style="color: var(--warn)"><use href="#i-clock"/></svg>
+              <div><b>Sync is paused</b><p>This iPhone's clock is 14 minutes ahead.</p></div><span class="pill">Details</span></div>
+            <div class="notice"><svg class="ic" style="color: var(--warn)"><use href="#i-warn"/></svg>
+              <div><b>Atrium refused a change</b><p>It wasn't signed with your key. Your data is as you left it.</p></div><span class="pill">Details</span></div>
+            <p class="or">And one I'd add to the plan:</p>
+            <div class="notice"><svg class="ic" style="color: var(--info)"><use href="#i-text"/></svg>
+              <div><b>Atrium kept a text for you</b><p>“Cabin weekend” changed on two devices. The later edit shows.</p></div><span class="pill">See it</span></div>
+          </div>
+        </div></div>
+        <figcaption><b>7. Today's notices.</b> The first two are in the plan. The third is my suggestion. Without it, you'd only find a kept text by opening Settings. It goes away once you've looked.</figcaption>
+      </figure>
+      <figure>
+        <div class="fit"><div class="phone atrium">
+          <div class="bar"><span>9:41</span><i class="island"></i><span class="battery"><i></i></span></div>
+          <div class="screen">
+            <h1 style="margin-top: 14px">Settings</h1>
+            <p class="label" style="margin-top: 4px">Appearance</p>
+            <div class="card">
+              <div class="cell"><span>Theme</span><span class="value">Glass &amp; depth</span></div>
+              <div class="cell"><span>Time of day</span><span class="value">Follow the clock</span></div>
+            </div>
+            <div class="card">
+              <div class="cell"><svg class="ic lead"><use href="#i-sync"/></svg><span>Sync</span><span class="value">Up to date</span><svg class="ic chev"><use href="#i-right"/></svg></div>
+              <div class="cell"><svg class="ic lead"><use href="#i-hand"/></svg><span>Privacy &amp; data</span><svg class="ic chev"><use href="#i-right"/></svg></div>
+            </div>
+            <p class="foot">No analytics, ads or tracking. See every place your data can go.</p>
+            <p class="label">About Atrium</p>
+            <div class="card">
+              <div class="cell"><span>Version</span><span class="value">0.1.0 (1)</span></div>
+              <div class="cell"><span>Analytics</span><span class="value">None</span></div>
+            </div>
+          </div>
+        </div></div>
+        <figcaption><b>8. Where it lives.</b> One new row in Settings, which shows how sync is doing before you open it.</figcaption>
+      </figure>
+    </div>
+    <figure class="wide">
+      <div class="fit mac"><div class="window atrium">
+        <div class="title"><span class="lights"><i></i><i></i><i></i></span>Sync</div>
+        <div class="tabs">
+          <span><svg class="ic"><use href="#i-paint"/></svg>Appearance</span>
+          <span><svg class="ic"><use href="#i-hand"/></svg>Privacy &amp; Data</span>
+          <span><svg class="ic"><use href="#i-lock"/></svg>Encryption</span>
+          <span class="is-on"><svg class="ic"><use href="#i-sync"/></svg>Sync</span>
+          <span><svg class="ic"><use href="#i-info"/></svg>About</span>
+        </div>
+        <div class="body">
+          <div class="card summary">
+            <span class="glyph"><svg class="ic"><use href="#i-sync"/></svg></span>
+            <div><h2>Sync <span class="state"><span class="dot"><svg class="ic"><use href="#i-check"/></svg></span>Up to date</span></h2>
+            <p>While Atrium is open, your changes go to your other devices on their own.</p></div>
+          </div>
+          <div class="card">
+            <div class="cell"><span>Last synced</span><span class="value">Just now</span></div>
+            <div class="cell"><span>Waiting to be sent</span><span class="value">Nothing</span></div>
+            <div class="cell act"><span>Sync now</span></div>
+          </div>
+          <p class="label">Kept text</p>
+          <div class="card">
+            <div class="kept"><b>Cabin weekend</b><p>Bring the blue lantern, two sleeping bags and the board game with the missing dice.</p><small>Note · Written Mar 2 at 6:15 PM</small><div class="btns"><span class="btn">Compare</span><span class="btn">Copy</span><span class="btn red">Remove</span></div></div>
+            <div class="kept"><b>Water the fern</b><p>Water the fern and the basil</p><small>Task title · Written Feb 26 at 7:40 AM</small><div class="btns"><span class="btn">Compare</span><span class="btn">Copy</span><span class="btn red">Remove</span></div></div>
+          </div>
+          <p class="foot">If you change the same text on two devices while they're apart, the later edit shows. The other text is kept here, so nothing you wrote is lost.</p>
+        </div>
+      </div></div>
+      <figcaption><b>9. On the Mac,</b> it's a tab in the Settings window, with the kept texts on the same page. The iPad looks like the iPhone.</figcaption>
+    </figure>
+  </section>
+</div>
+
+<script>
+  // Scale each screen to the width of its column.
+  const fit = () => document.querySelectorAll('.fit').forEach((box) => {
+    const screen = box.firstElementChild
+    screen.style.transform = `scale(${box.clientWidth / screen.offsetWidth})`
+  })
+  new ResizeObserver(fit).observe(document.body)
+  fit()
+</script>
+</body>
+</html>
